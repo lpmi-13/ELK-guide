@@ -115,3 +115,46 @@ test('show_field_statistics switches to Field statistics and waits for its table
   await discover.perform({type: 'show_field_statistics', value: {}}, again, {}, {});
   assert.equal(again.pointed.length, 0);
 });
+
+test('a hidden Discover table is shown before a document step looks for its first row', async () => {
+  const show = {getClientRects: visible};
+  let hidden = true;
+  const discover = loadDiscover({
+    querySelectorAll: () => [],
+    querySelector: selector => selector.includes('dscShowTableButton') && hidden ? show : null,
+  });
+  const host = makeHost({
+    pointAt: async (target, _coach, _scale, _signal, activity, options) => {
+      host.pointed.push({target, activity, options});
+      if (target === show) hidden = false;
+    },
+    waitFor: async name => {
+      assert.equal(name, 'kibana.first_result');
+      assert.equal(hidden, false, 'the table must be visible before resolving a row');
+    },
+  });
+  await discover.showDocuments(host, {}, 1);
+  assert.equal(host.pointed[0].target, show);
+  assert.equal(host.pointed[0].options.activate, true);
+});
+
+test('Show me reopens Available fields before previewing a field hidden by its accordion', async () => {
+  const header = {getClientRects: visible};
+  const preview = {getClientRects: visible, closest: () => null};
+  let expanded = false;
+  const discover = loadDiscover({
+    querySelectorAll: selector => selector.includes('url.path') && expanded ? [preview] : [],
+    querySelector: selector => selector.includes('fieldListGroupedAvailableFields') && !expanded ? header
+      : selector.includes('field-url.path-showDetails') && expanded ? preview : null,
+  });
+  const host = makeHost({
+    pointAt: async (target, _coach, _scale, _signal, activity, options) => {
+      host.pointed.push({target, activity, options});
+      if (target === header) expanded = true;
+    },
+  });
+  const result = await discover.perform({type: 'open_field_statistics', value: {field: 'url.path'}}, host, {}, {});
+  assert.deepEqual(host.pointed.map(move => move.target), [header, preview]);
+  assert.equal(host.pointed[0].options.activate, true);
+  assert.equal(result.type, 'field_statistics_opened');
+});

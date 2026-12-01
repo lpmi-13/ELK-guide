@@ -286,6 +286,24 @@ class ShowcaseStepTests(unittest.TestCase):
             self.assertFalse(server.action_evidence(s, action)["assertions"]["healthy_in_view"], "no view, so nothing can be claimed about it")
 
 
+class DemonstrationStateTests(unittest.TestCase):
+    def test_paused_reconnect_resends_the_current_step(self):
+        s = session(mode="demonstration")
+        original = server.next_command(s)
+        s["paused"] = True
+        self.assertIsNone(server.next_command(s))
+        self.assertEqual(server.next_command(s, reconnect=True)["command_id"], original["command_id"])
+
+    def test_demonstration_step_receives_the_earned_search(self):
+        s = session(mode="demonstration", completed={"scope"})
+        command = server.next_command(s)
+        self.assertEqual(command["type"], "add_filter")
+        self.assertEqual(command["restore_state"], server.restore_state(s))
+        self.assertEqual(command["restore_state"]["time"], {"from": "now-15m", "to": "now"})
+        self.assertEqual(command["result_state"], server.expected_search(s, s["playbook"]["goals"][1]))
+        self.assertEqual(command["result_state"]["filters"], [{"field": STATUS, "value": 503, "negate": False}])
+
+
 class WindowFeedbackTests(unittest.TestCase):
     def test_relative_windows_are_named_as_the_picker_names_them(self):
         names = {"now-15m": "the last 15 minutes", "now-1h": "the last hour", "now-24h": "the last 24 hours",

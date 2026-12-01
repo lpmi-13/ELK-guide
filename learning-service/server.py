@@ -936,8 +936,8 @@ def outcome_evidence(session, action):
             "match": expected_count > 0 and learner_count == expected_count == both}
 
 
-def next_command(session):
-    if not session["run_ready"] or session["paused"]:
+def next_command(session, *, reconnect=False):
+    if not session["run_ready"] or (session["paused"] and not reconnect):
         return None
     index = current_step_index(session)
     goals = playbook_goals(session)
@@ -1015,8 +1015,15 @@ def next_command(session):
             field: substitute(walkthrough.get(field, step.get(field, default)), session)
             for field, default in defaults.items()
         }
-    if session["mode"] == "guided":
+    if session["mode"] in {"guided", "demonstration"} and command_type != "show_debrief":
+        # A demonstration can be interrupted by learner changes while its card is up. Give the
+        # browser the same earned search as Guided so it can restore the view before acting.
         command["restore_state"] = restore_state(session)
+        if command_type not in {"request_diagnosis", "request_answer"}:
+            # A learner can also change the search while the coach acts. Check the state the action
+            # should leave before its result card claims that evidence is on screen.
+            command["result_state"] = expected_search(session, step)
+    if session["mode"] == "guided":
         if command_type not in {"request_diagnosis", "request_answer"}:
             command["pace_seconds"] = pace_seconds(step)
             # The Hint button shows how many of the step's hints are used and how many are left.
@@ -1738,7 +1745,11 @@ class Handler(BaseHTTPRequestHandler):
             send_frame(connection, json.dumps(complete_message(session)))
         elif session["briefing_acknowledged"]:
             transition_run(session, "INVESTIGATING")
-            initial = next_command(session)
+            # A reload can arrive while Pause is active, including a pause caused by the old page
+            # becoming hidden. Show the current card with Resume; no action runs until it is pressed.
+            if session["paused"]:
+                send_frame(connection, json.dumps(status_message(True)))
+            initial = next_command(session, reconnect=True)
             send_frame(connection, json.dumps(initial or complete_message(session)))
         else:
             send_frame(connection, json.dumps(build_incident_briefing(session)))
@@ -1755,6 +1766,10 @@ class Handler(BaseHTTPRequestHandler):
                 message = json.loads(data)
                 message_type = message.get("message_type")
                 if message_type == "action":
+                    # A query observer can report its last event after the learner submits an answer.
+                    # Feedback already contains the final state, so that late event is no longer useful.
+                    if session["feedback"]:
+                        continue
                     try:
                         evaluation = record_action(session, message["action"])
                     except ValueError as error:

@@ -31,9 +31,10 @@ function harness({probe = {status: 200, body: {available: true}}} = {}) {
     `${code}\nreturn IncidentSessionClient;`)(FakeSocket, fetch, sessionStorage, {protocol: 'http:', hostname: 'localhost'},
     setTimeout, () => {}, () => 0, () => {});
   const client = new Client({server: 'http://localhost:5601/incident-coach/learning', session: 'session-1', token: 't', runId: 'run-1', mode: 'guided'});
-  const events = {failed: [], status: [], errors: [], complete: 0};
+  const events = {failed: [], status: [], paused: [], errors: [], complete: 0};
   client.onFailed = message => events.failed.push(message);
   client.onStatus = (message, retry) => events.status.push({message, retry});
+  client.onPauseStatus = paused => events.paused.push(paused);
   client.onError = message => events.errors.push(message);
   client.onComplete = () => { events.complete += 1; };
   return {client, sockets, timers, fetches, events};
@@ -100,15 +101,17 @@ test('a dropped socket that had been open reconnects without asking whether the 
   assert.equal(timers.length, 1);
 });
 
-test('status and acknowledgement messages are accepted silently; errors and completion reach the coach', async () => {
+test('pause status reaches the coach while acknowledgements stay silent', async () => {
   const {client, sockets, events} = harness();
   await client.connect();
   sockets[0].open();
   sockets[0].deliver({message_type: 'status', paused: true});
+  sockets[0].deliver({message_type: 'status', paused: false});
   sockets[0].deliver({message_type: 'acknowledged', command_id: 'c-1'});
   sockets[0].deliver({message_type: 'error', error: 'action sequence must increase monotonically'});
   sockets[0].deliver({message_type: 'complete', session_id: 'session-1'});
   assert.deepEqual(events.errors, ['action sequence must increase monotonically']);
+  assert.deepEqual(events.paused, [true, false]);
   assert.equal(events.complete, 1);
   assert.equal(events.failed.length, 0);
 });

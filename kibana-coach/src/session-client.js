@@ -60,6 +60,8 @@ class IncidentSessionClient {
     this.onError = undefined;
     /** @type {((message: string, retry?: () => void) => void) | undefined} */
     this.onStatus = undefined;
+    /** @type {((paused: boolean) => void) | undefined} */
+    this.onPauseStatus = undefined;
     /** @type {(() => {step_id: string, seconds_active: number} | null) | undefined} */
     this.stepClock = undefined;
     /** @type {(() => Record<string, unknown> | null) | undefined} */
@@ -175,8 +177,9 @@ class IncidentSessionClient {
         break;
       case 'failed': this.end(message); break;
       case 'error': this.onError?.(message.error || 'Learning session error.'); break;
-      // Pause/resume and command acknowledgements need nothing further from the coach.
       case 'status':
+        this.onPauseStatus?.(message.paused);
+        break;
       case 'acknowledged':
         break;
       default: {

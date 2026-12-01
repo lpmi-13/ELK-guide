@@ -32,6 +32,26 @@ test('Advance completes the current typed value and lets the action continue', a
   assert.equal(adapter.advanceTyping(), false);
 });
 
+test('a hidden histogram is shown through the coach before its time-window evidence is read', async () => {
+  let hidden = true;
+  const show = {getClientRects: () => [{}]};
+  const document = {querySelector: () => hidden ? show : null};
+  const Adapter = loadClass('../src/kibana-adapter.js', 'KibanaAdapter',
+    ['document', 'location'], [document, {pathname: '/app/discover'}]);
+  const adapter = new Adapter();
+  const actions = [];
+  adapter.pointAt = async (target, _coach, _scale, _signal, activity, options) => {
+    actions.push({target, activity, options, performing: adapter.performing});
+    hidden = false;
+  };
+  adapter.waitFor = async name => { assert.equal(name, 'kibana.histogram'); assert.equal(hidden, false); };
+  assert.equal(await adapter.restoreHistogram({}, null), true);
+  assert.equal(actions[0].target, show);
+  assert.equal(actions[0].options.activate, true);
+  assert.equal(actions[0].performing, true);
+  assert.equal(adapter.performing, false);
+});
+
 test('queued Advance is visibly disabled until the action finishes', () => {
   const Panel = loadClass('../src/ui/coach-panel.js', 'IncidentCoachPanel');
   const panel = Object.create(Panel.prototype);
@@ -43,6 +63,21 @@ test('queued Advance is visibly disabled until the action finishes', () => {
   panel.setAdvancePending(false);
   assert.equal(advance.disabled, false);
   assert.equal(advance.textContent, 'Advance');
+});
+
+test('finishing a pending action preserves a result card Continue button', () => {
+  const Panel = loadClass('../src/ui/coach-panel.js', 'IncidentCoachPanel');
+  const panel = Object.create(Panel.prototype);
+  const advance = {disabled: false, textContent: 'Continue', title: 'Continue to the next step'};
+  panel.root = {querySelector: () => advance};
+  panel.setAdvancePending(true);
+  // showResult replaces the pending label before the action clears its pending state.
+  advance.textContent = 'Continue';
+  advance.title = 'Continue to the next step';
+  panel.setAdvancePending(false);
+  assert.equal(advance.disabled, false);
+  assert.equal(advance.textContent, 'Continue');
+  assert.equal(advance.title, 'Continue to the next step');
 });
 
 test('the coach can be dragged and stays clear of a newly added column', () => {
@@ -129,6 +164,20 @@ test('the coach keeps off every ringed result column, and off any flyout, not ju
   // Off the flyout, and right beside it: what the step is about is in there. It leaves the lead ring
   // (64px) clear at the flyout's edge, where its own controls (a document's pins) are used next.
   assert.ok(panel.pos.left + 468 <= 720 - 64 && panel.pos.left + 468 >= 720 - 64 - 30, `card at ${panel.pos.left}`);
+});
+
+test('Kibana confirmation buttons stay above the coach until the modal closes', () => {
+  let modals = [];
+  const Panel = loadClass('../src/ui/coach-panel.js', 'IncidentCoachPanel', ['document'],
+    [{querySelectorAll: () => modals}]);
+  const panel = Object.create(Panel.prototype);
+  panel.host = {style: {zIndex: ''}};
+  modals = [{getClientRects: () => [{}]}];
+  panel.syncModalLayer();
+  assert.equal(panel.host.style.zIndex, '0');
+  modals = [];
+  panel.syncModalLayer();
+  assert.equal(panel.host.style.zIndex, '');
 });
 
 test('a field the card or its step names keeps its result column clear, though only the evidence is ringed', () => {

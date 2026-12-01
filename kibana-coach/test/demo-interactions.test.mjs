@@ -190,6 +190,31 @@ test('a picker redrawn after its first click is reopened and set through every v
   ]);
 });
 
+test('an absolute date input closed by a learner click is reopened before typing', async () => {
+  const Adapter = loadClass('../src/kibana-adapter.js', 'KibanaAdapter', ['KeyboardEvent'],
+    [class { constructor(type) { this.type = type; } }]);
+  const adapter = new Adapter();
+  const start = new Date('2026-11-27T20:30:00.000Z');
+  let applied = false;
+  let openings = 0;
+  let inputAttempts = 0;
+  const toggle = {};
+  const input = {dispatchEvent() { applied = true; }};
+  adapter.currentTimeRange = () => ({from: applied ? start.toISOString() : 'now-15m', to: 'now'});
+  adapter.waitFor = async name => name === 'kibana.time_input' ? input : toggle;
+  adapter.pointAt = async (_target, _coach, _scale, _signal, _activity, options) => {
+    if (options.targetName === 'kibana.time_picker') openings++;
+    if (options.targetName === 'kibana.time_input' && ++inputAttempts === 1)
+      throw new Error('Kibana target not found: kibana.time_input');
+  };
+  adapter.typeValue = async () => {};
+  const result = await adapter.setAbsoluteStart({value: {from: start.toISOString()}}, start, toggle, {}, 1,
+    new AbortController().signal);
+  assert.equal(result.state_after.time_from, start.toISOString());
+  assert.equal(openings, 2);
+  assert.equal(inputAttempts, 2);
+});
+
 test('typing clears its target after the value is committed and before the hold', async () => {
   const EventClass = class { constructor(type) { this.type = type; } };
   const Adapter = loadClass('../src/kibana-adapter.js', 'KibanaAdapter',

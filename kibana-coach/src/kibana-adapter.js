@@ -474,9 +474,16 @@ class KibanaAdapter {
         return null;
       });
       if (!input) continue;
-      await this.pointAt(input, coach, timingScale, signal, `Type the start, “${typed}”, and press Enter.`, {activate: true, hold: false, targetName: 'kibana.time_input'});
-      await this.typeValue(input, typed, signal, coach);
-      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true}));
+      try {
+        await this.pointAt(input, coach, timingScale, signal, `Type the start, “${typed}”, and press Enter.`, {activate: true, hold: false, targetName: 'kibana.time_input'});
+        await this.typeValue(input, typed, signal, coach);
+        input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true}));
+      } catch (error) {
+        // A learner click can close the date box while the pointer is moving toward its input.
+        // Reopen it and try again while this step is still active.
+        if (error.name === 'AbortError' || !/^Kibana target (not found|disappeared): kibana\.time_input/.test(error.message) || attempt === 2) throw error;
+        continue;
+      }
       const deadline = Date.now() + 3000;
       while (!applied() && Date.now() < deadline) await this.wait(100, signal);
       if (applied()) return done;
@@ -1126,6 +1133,27 @@ class KibanaAdapter {
     } finally {
       this.performing = false;
     }
+  }
+
+  // Discover's chart can be hidden independently of its time range. A result
+  // that explains the histogram must put it back before it points to the bars.
+  histogramHidden() {
+    return /\/app\/discover/.test(location.pathname) &&
+      Boolean(document.querySelector("[data-test-subj='dscShowHistogramButton']")?.getClientRects().length);
+  }
+
+  async restoreHistogram(coach, signal) {
+    if (!this.histogramHidden()) return false;
+    const show = document.querySelector("[data-test-subj='dscShowHistogramButton']");
+    const wasPerforming = this.performing;
+    this.performing = true;
+    try {
+      await this.pointAt(show, coach, 1, signal, 'Show the histogram to read the time window.', {activate: true, hold: false});
+      await this.waitFor('kibana.histogram', 8000, signal);
+    } finally {
+      this.performing = wasPerforming;
+    }
+    return true;
   }
 
   // Whether `command` carries on in the popover open now: it filters from the Top values of the same

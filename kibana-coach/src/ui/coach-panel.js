@@ -132,6 +132,10 @@ class IncidentCoachPanel {
           const open = !!this.findFlyout();
           const watching = this.activeTarget?.isConnected || this.findPopovers().length || this.watchingColumns() || this.evidenceTargets.length || this.coversQueryBar();
           if (open === this.flyoutOpen && !watching && event?.type !== 'resize') return;
+          // A document flyout opens over the right side where the card may be resting.
+          // Move it to its clear spot at once after the flyout settles; a long glide
+          // would leave the flyout covered while the learner is trying to read it.
+          if (open && !this.flyoutOpen) this.snapNext = true;
           this.flyoutOpen = open;
         }
         this.updatePlacement(event);
@@ -145,6 +149,7 @@ class IncidentCoachPanel {
     // time). placeAwayFrom is sticky, so this only moves the card when it actually covers something
     // the learner needs; the open/closed flag skips the flood of unrelated mutations otherwise.
     this.flyoutObserver = new MutationObserver(() => {
+      this.syncModalLayer();
       if (this.panel.hidden) return;
       this.mutationPlacement = true;
       this.reposition();
@@ -181,6 +186,14 @@ class IncidentCoachPanel {
     if (this.watchingMutations || !document.body) return;
     this.watchingMutations = true;
     this.flyoutObserver.observe(document.body, {childList: true, subtree: true});
+    this.syncModalLayer();
+  }
+
+  // Kibana confirmation dialogs need their own buttons. The coach's usual top
+  // layer must yield while one is open, then return when the choice is made.
+  syncModalLayer() {
+    const open = [...document.querySelectorAll('.euiModal')].some(node => node.getClientRects().length);
+    this.host.style.zIndex = open ? '0' : '';
   }
 
   stopWatchingMutations() {
@@ -1092,8 +1105,14 @@ class IncidentCoachPanel {
   setAdvancePending(pending) {
     const advance = this.root.querySelector('#advance');
     advance.disabled = pending;
-    advance.textContent = pending ? 'Advancing when ready…' : 'Advance';
-    advance.title = pending ? 'The coach will continue when this action finishes' : 'Continue to the next part';
+    if (pending) {
+      advance.textContent = 'Advancing when ready…';
+      advance.title = 'The coach will continue when this action finishes';
+    } else if (advance.textContent === 'Advancing when ready…') {
+      // A result may have appeared while the pending action finished. Keep its Continue label.
+      advance.textContent = 'Advance';
+      advance.title = 'Continue to the next part';
+    }
   }
 
   // Kibana's flyouts dock over the right of the screen: the expanded document, APM's span details, a

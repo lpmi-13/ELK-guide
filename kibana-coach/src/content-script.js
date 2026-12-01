@@ -230,6 +230,10 @@ function startIncidentCoach() {
   // values read in one step and filtered from in the next) keeps it open rather than closing it only
   // to open it again.
   async function showResult(command, signal) {
+    if (command.result_state && searchDiffersFrom(command.result_state)) {
+      await restoreSearch(command.result_state, signal);
+    }
+    if (command.type === 'set_time_range') await adapter.restoreHistogram?.(coach, signal);
     const evidence = await adapter.findEvidence(command, signal);
     if (advanceAfterAction === signal) {
       // An Advance pressed during the action hurried its mechanics, not its result.
@@ -237,7 +241,51 @@ function startIncidentCoach() {
       coach.setAdvancePending(false);
     }
     coach.showResult(command, evidence);
-    await coach.waitForAdvance(signal);
+    // The learner may change Discover again while reading this card. Keep the claim and its rings
+    // tied to the search on screen; a quick query or time change must not leave a stale result up.
+    let timer = null;
+    let restoring = null;
+    let repairError = null;
+    const searchChanged = () => command.result_state && searchDiffersFrom(command.result_state);
+    const viewChanged = () => searchChanged() || (command.type === 'set_time_range' && adapter.histogramHidden?.());
+    const repair = async () => {
+      if (!viewChanged()) return;
+      if (restoring) return restoring;
+      restoring = (async () => {
+        coach.setAdvancePending(true);
+        try {
+          if (searchChanged()) await restoreSearch(command.result_state, signal);
+          if (command.type === 'set_time_range') await adapter.restoreHistogram?.(coach, signal);
+          const refreshed = await adapter.findEvidence(command, signal);
+          coach.showResult(command, refreshed);
+        } finally {
+          coach.setAdvancePending(false);
+        }
+      })();
+      try { await restoring; } finally { restoring = null; }
+    };
+    const watch = () => {
+      if (signal?.aborted) return;
+      if (coach.phase === 'learning' && !restoring && !repairError) {
+        void repair().catch(error => {
+          repairError = error;
+          if (error.name !== 'AbortError') coach.toast(`The search could not be put back: ${error.message}`, true);
+        });
+      }
+      timer = setTimeout(watch, 150);
+    };
+    if (command.result_state || command.type === 'set_time_range') timer = setTimeout(watch, 150);
+    try {
+      while (true) {
+        await coach.waitForAdvance(signal);
+        if (restoring) await restoring;
+        if (repairError) throw repairError;
+        if (!viewChanged()) break;
+        await repair();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
     if (command.mode === 'demonstration') popoversLeftOpen = true;
     else adapter.closeTransientPopovers();
   }
@@ -304,7 +352,16 @@ function startIncidentCoach() {
       if (walkthrough) {
         walkthroughController = controller;
         coach.beginWalkthrough(walkthrough);
-        if (strayFromEarnedSearch(command)) await resetSearchForShowMe(command, controller.signal);
+      }
+      // A learner can change the query, filters or time while the demonstration reads its goal
+      // card, or just before pressing Show me. Start the visible action from the earned search.
+      if ((walkthrough || command.mode === 'demonstration') && command.restore_state && searchDiffersFrom(command.restore_state)) {
+        await restoreSearch(command.restore_state, controller.signal);
+      }
+      // A learner may have opened an unrelated field menu while the goal card was being read.
+      // Clear it before the coach acts so it cannot crowd the result's evidence on a narrow page.
+      if ((walkthrough || command.mode === 'demonstration') && !adapter.reusesOpenPopover?.(command)) {
+        adapter.closeTransientPopovers();
       }
       const action = await adapter.perform(command, coach, {timingScale, signal: controller.signal, readBeat, holdAction});
       const leaving = Boolean(action?.navigate);
@@ -337,6 +394,13 @@ function startIncidentCoach() {
         const reason = /^Kibana target (not found|disappeared)/.test(error.message)
           ? 'a control it needs isn’t on the page right now. Do this step yourself, or press Show me again.' : error.message;
         coach.toast(`Show me couldn't finish: ${reason}`, true);
+      } else if (command.mode === 'demonstration' && currentCommand?.command_id === command.command_id) {
+        coach.toast('This step needs another attempt. Select Try again to continue.', true,
+          {label: 'Try again', onSelect: () => {
+            if (currentCommand?.command_id !== command.command_id || executionController) return;
+            coach.toast('');
+            execute(command);
+          }});
       } else {
         coach.toast(error.message, true);
       }
@@ -351,29 +415,29 @@ function startIncidentCoach() {
     }
   }
 
-  // Show me on a guided step that shapes the search starts from the search the earlier steps established
-  // (restore_state): a pill or query the learner added on the way would otherwise stay applied, and the
-  // step's result card would describe records that aren't the ones on screen.
-  const SEARCH_COMMANDS = new Set(['enter_kql', 'add_filter', 'filter_top_value', 'set_filter_inclusion', 'filter_field_present']);
-  function strayFromEarnedSearch(command) {
-    const state = command.restore_state;
-    if (!state || !SEARCH_COMMANDS.has(command.type) || !adapter.readDiscoverUrlState?.()) return false;
+  // A demonstrated step starts from the search the earlier steps established (restore_state).
+  // An unrelated query, pill or window can otherwise leave its evidence card describing absent data.
+  function searchDiffersFrom(state) {
+    if (!state || !adapter.readDiscoverUrlState?.()) return false;
     const view = adapter.currentView() || {};
+    // The URL restore below handles Discover's KQL editor; ES|QL has a separate Monaco editor.
+    if (view.language === 'esql') return false;
     const pills = (view.filters || []).filter(filter => !filter.disabled);
     const same = filter => pills.some(pill => String(pill.field || '').replace(/\.(keyword|text)$/, '') === filter.field
       && Boolean(pill.negate) === Boolean(filter.negate)
       && JSON.stringify(Array.isArray(pill.value) ? pill.value.map(String).sort() : String(pill.type === 'exists' ? 'exists' : pill.value ?? ''))
         === JSON.stringify(Array.isArray(filter.value) ? filter.value.map(String).sort() : String(filter.value ?? '')));
     const expected = state.filters || [];
-    return !((view.query || '').trim() === (state.query || '').trim() && pills.length === expected.length && expected.every(same));
+    const time = state.time || state.baseline_time || {};
+    return !((view.query || '').trim() === (state.query || '').trim() && pills.length === expected.length && expected.every(same)
+      && (!time.from || view.time_from === time.from) && (!time.to || view.time_to === time.to));
   }
 
-  async function resetSearchForShowMe(command, signal) {
-    const state = command.restore_state;
-    coach.showTarget(null, 'Putting the search back to where this step starts…');
+  async function restoreSearch(state, signal) {
+    coach.showTarget(null, 'Putting the investigation search back so the evidence is visible…');
     adapter.performing = true;
     try {
-      adapter.restoreDiscoverState(state);
+      adapter.restoreDiscoverState(state, {includeTime: true});
       await adapter.resultsSettled(signal, {grace: 1200});
     } finally {
       adapter.performing = false;
@@ -858,6 +922,7 @@ function startIncidentCoach() {
     };
     client.onCheckIn = showCheckIn;
     client.onStatus = (message, retry) => coach.toast(message, false, retry ? {label: 'Retry now', onSelect: retry} : null);
+    client.onPauseStatus = paused => coach.setPaused(paused, false);
     client.onError = message => coach.toast(message, true);
     // The session is finished: after the last guided step, or on reconnecting (a reload) once any mode has
     // its feedback. The debrief opens once per page; Review feedback brings it back after it is closed.
@@ -977,6 +1042,10 @@ function startIncidentCoach() {
         return;
       }
       if (command.mode === 'demonstration') {
+        if (coach.paused) {
+          coach.showCommand(command, null);
+          return;
+        }
         execute(command);
         return;
       }

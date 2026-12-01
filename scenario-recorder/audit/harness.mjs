@@ -106,7 +106,7 @@ export const INSTRUMENT = () => {
           const message = JSON.parse(data);
           if (message.message_type !== 'heartbeat') {
             const action = message.action || {};
-            push('ws_out', {message: {message_type: message.message_type, type: action.type, actor: action.actor, details: action.details, state_after: action.state_after, command_id: message.command_id, status: message.status}});
+            push('ws_out', {message: {message_type: message.message_type, sequence: action.sequence, type: action.type, actor: action.actor, details: action.details, state_after: action.state_after, command_id: message.command_id, status: message.status}});
           }
         } catch (_error) { /* not JSON */ }
         return send(data);
@@ -134,6 +134,7 @@ export const INSTRUMENT = () => {
 export const KNOWN_SILENT_FAILURES = [
   /\/internal\/esql\/lookup_index\/privileges/,
   /\/internal\/dashboard\/user_activity\//,
+  /\/internal\/cloud_connect\/cluster_details/,
   /^https:\/\/feeds\.elastic\.co\/kibana\//,
 ];
 

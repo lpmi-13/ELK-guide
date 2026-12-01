@@ -30,7 +30,7 @@ function makeClock() {
 
 async function makeDemo({carried = null} = {}) {
   const clock = makeClock();
-  const calls = {countdowns: [], resumes: [], commands: 0, actions: 0, messages: [], phases: [], learning: null, pending: [], updatedTargets: [], checkIns: [], hints: 0,
+  const calls = {countdowns: [], resumes: [], commands: 0, actions: 0, messages: [], phases: [], learning: null, pending: [], updatedTargets: [], checkIns: [], hints: 0, toasts: [],
     recoveries: [], celebrations: [], performed: [], range: {from: 'now-15m', to: 'now'}};
   let coach;
   let client;
@@ -46,7 +46,7 @@ async function makeDemo({carried = null} = {}) {
     showTarget(_target, activity) { this.phase = 'action'; calls.phases.push(activity); }
     showResult(command, evidence) { this.phase = 'learning'; calls.phases.push('result'); calls.result = {command, evidence}; }
     waitForAdvance() { return new Promise(resolve => { calls.continueResult = resolve; }); }
-    setPaused(paused) { this.paused = paused; this.onPause?.(paused); }
+    setPaused(paused, notify = true) { this.paused = paused; if (notify) this.onPause?.(paused); }
     showCommand() { calls.commands++; }
     showGoalFocus() {}
     startCountdown(duration) { calls.countdowns.push(duration); }
@@ -57,7 +57,7 @@ async function makeDemo({carried = null} = {}) {
     beginActionPhase() { this.phase = 'action'; }
     finishCommand() {}
     updateCommandTarget(command, target) { calls.updatedTargets.push({command, target}); }
-    toast() {}
+    toast(message, error, action) { calls.toasts.push({message, error, action}); }
     findPopovers() { return []; }
     showCheckIn(card) { calls.checkIns.push(card); }
     revealHint() { calls.hints++; }
@@ -115,6 +115,138 @@ async function makeDemo({carried = null} = {}) {
   await Promise.resolve();
   return {clock, calls, stored, document, listeners, get coach() { return coach; }, get client() { return client; }, get adapter() { return adapter; }};
 }
+
+test('demo and Show me restore a changed Discover search before presenting evidence', async () => {
+  for (const mode of ['demonstration', 'guided']) {
+    const demo = await makeDemo();
+    demo.client.mode = mode;
+    const order = [];
+    demo.adapter.readDiscoverUrlState = () => ({});
+    demo.adapter.currentView = () => ({query: 'message: "☃"', filters: [], time_from: 'now-1m', time_to: 'now'});
+    demo.adapter.restoreDiscoverState = (_state, options) => { order.push(['restore', options]); return true; };
+    demo.adapter.resultsSettled = async () => { order.push(['settled']); };
+    demo.adapter.perform = async () => { order.push(['perform']); return null; };
+    const command = {command_id: `${mode}-scope`, step_id: 'scope', mode, type: 'set_time_range',
+      target: 'kibana.time_picker', narration: 'Set the window', restore_state: {
+        baseline_time: {from: 'now-15m', to: 'now'}, time: null, query: null, filters: [],
+      }};
+    if (mode === 'guided') command.walkthrough = {narration: '', reasoning: '', evidence: '', learning_focus: [], evidence_focus: null};
+    await demo.client.onCommand(command);
+    if (mode === 'demonstration') demo.clock.advance(5000);
+    else demo.coach.onDemonstrate();
+    for (let index = 0; index < 8; index += 1) await Promise.resolve();
+    assert.deepEqual(order, [['restore', {includeTime: true}], ['settled'], ['perform']], mode);
+  }
+});
+
+test('a paused demo reconnect shows Resume before restarting the current action', async () => {
+  const demo = await makeDemo();
+  demo.client.mode = 'demonstration';
+  demo.client.onPauseStatus(true);
+  const command = {command_id: 'paused-scope', step_id: 'scope', mode: 'demonstration', type: 'set_time_range',
+    target: 'kibana.time_picker', narration: 'Set the window'};
+  await demo.client.onCommand(command);
+  demo.clock.advance(6000);
+  assert.equal(demo.coach.paused, true);
+  assert.equal(demo.calls.actions, 0);
+  demo.coach.setPaused(false);
+  await demo.client.onCommand(command);
+  demo.clock.advance(6000);
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+  assert.equal(demo.calls.actions, 1);
+});
+
+test('a demo action error offers a visible retry of the same step', async () => {
+  const demo = await makeDemo();
+  demo.client.mode = 'demonstration';
+  let attempts = 0;
+  demo.adapter.perform = async () => {
+    attempts++;
+    if (attempts === 1) throw new Error('Kibana target not found: kibana.time_input');
+    return null;
+  };
+  const command = {command_id: 'retry-scope', step_id: 'scope', mode: 'demonstration', type: 'set_time_range',
+    target: 'kibana.time_picker', narration: 'Set the window'};
+  await demo.client.onCommand(command);
+  demo.clock.advance(6000);
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+  const retry = demo.calls.toasts.find(item => item.error && item.action?.label === 'Try again');
+  assert.ok(retry);
+  await new Promise(resolve => setImmediate(resolve));
+  retry.action.onSelect();
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+  demo.clock.advance(6000);
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+  assert.equal(attempts, 2);
+});
+
+test('a search changed during an action is restored before its result is shown', async () => {
+  const demo = await makeDemo();
+  demo.client.mode = 'demonstration';
+  const order = [];
+  let view = {query: '', filters: [], time_from: 'now-15m', time_to: 'now'};
+  demo.adapter.readDiscoverUrlState = () => ({});
+  demo.adapter.currentView = () => view;
+  demo.adapter.restoreDiscoverState = (state, options) => {
+    order.push(['restore', options]);
+    view = {query: state.query || '', filters: state.filters || [], time_from: (state.time || state.baseline_time).from, time_to: 'now'};
+    return true;
+  };
+  demo.adapter.resultsSettled = async () => { order.push(['settled']); };
+  demo.adapter.perform = async () => {
+    order.push(['perform']);
+    view = {...view, query: 'service.name: "no-such-service"', time_from: 'now-10m'};
+    return {type: 'time_range_changed', details: {from: 'now-10m'}};
+  };
+  demo.adapter.findEvidence = async () => { order.push(['evidence']); return {targets: []}; };
+  const command = {command_id: 'demo-scope', step_id: 'scope', mode: 'demonstration', type: 'set_time_range',
+    target: 'kibana.time_picker', narration: 'Set the window',
+    restore_state: {baseline_time: {from: 'now-15m', to: 'now'}, time: null, query: null, filters: []},
+    result_state: {baseline_time: {from: 'now-15m', to: 'now'}, time: {from: 'now-10m', to: 'now'}, query: null, filters: []}};
+  await demo.client.onCommand(command);
+  demo.clock.advance(5000);
+  for (let index = 0; index < 12; index += 1) await Promise.resolve();
+  assert.deepEqual(order, [['perform'], ['restore', {includeTime: true}], ['settled'], ['evidence']]);
+  assert.equal(view.query, '');
+  assert.equal(demo.calls.result.command, command);
+});
+
+test('a result card refreshes if the learner changes the search while reading it', async () => {
+  const demo = await makeDemo();
+  demo.client.mode = 'demonstration';
+  const order = [];
+  let view = {query: '', filters: [], time_from: 'now-15m', time_to: 'now'};
+  demo.adapter.readDiscoverUrlState = () => ({});
+  demo.adapter.currentView = () => view;
+  demo.adapter.restoreDiscoverState = (state, options) => {
+    order.push(['restore', options]);
+    view = {query: state.query || '', filters: state.filters || [], time_from: (state.time || state.baseline_time).from, time_to: 'now'};
+    return true;
+  };
+  demo.adapter.resultsSettled = async () => { order.push(['settled']); };
+  demo.adapter.findEvidence = async () => { order.push(['evidence']); return {targets: []}; };
+  demo.adapter.perform = async () => {
+    order.push(['perform']);
+    view = {...view, time_from: 'now-10m'};
+    return {type: 'time_range_changed', details: {from: 'now-10m'}};
+  };
+  const command = {command_id: 'demo-scope-result', step_id: 'scope', mode: 'demonstration', type: 'set_time_range',
+    target: 'kibana.time_picker', narration: 'Set the window',
+    restore_state: {baseline_time: {from: 'now-15m', to: 'now'}, time: null, query: null, filters: []},
+    result_state: {baseline_time: {from: 'now-15m', to: 'now'}, time: {from: 'now-10m', to: 'now'}, query: null, filters: []}};
+  await demo.client.onCommand(command);
+  demo.clock.advance(5000);
+  for (let index = 0; index < 12; index += 1) await Promise.resolve();
+  assert.equal(demo.calls.result.command, command);
+  view = {...view, time_from: 'now-30m'};
+  demo.clock.advance(150);
+  for (let index = 0; index < 12; index += 1) await Promise.resolve();
+  assert.deepEqual(order, [['perform'], ['evidence'], ['restore', {includeTime: true}], ['settled'], ['evidence']]);
+  assert.equal(view.time_from, 'now-10m');
+  assert.equal(demo.coach.phase, 'learning');
+  demo.calls.continueResult();
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+});
 
 test('switching tabs pauses an active demonstration and clears its incomplete editor', async () => {
   const demo = await makeDemo();

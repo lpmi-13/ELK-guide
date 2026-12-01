@@ -26,16 +26,31 @@ async function waitForSelector(selectors, timeout, signal) {
   throw new Error(`Kibana target not found: ${list.join(', ')}`);
 }
 
-// Text in the sidebar's field search (verified 9.5.2: `fieldListFiltersFieldSearch`) hides every field
-// that doesn't match it, so a field the coach needs can be missing from the list only because the learner
-// searched for another one. Clear it, as a learner would, when that field isn't listed. True if cleared.
-function showAllFields(host, field) {
-  const search = document.querySelector("[data-test-subj='fieldListFiltersFieldSearch']");
-  if (!search?.value || !field) return false;
+// A field can disappear when the learner searches for another one or collapses its field group.
+// Restore the visible field list before a demonstration looks for the field's Preview or toggle.
+async function revealField(host, coach, timingScale, signal, field) {
+  if (!field) return;
   const escaped = cssEscape(field);
-  if (document.querySelector(`[data-test-subj='field-${escaped}-showDetails'], [data-test-subj='dscFieldListPanelField-${escaped}'], [data-test-subj='fieldToggle-${escaped}']`)) return false;
-  host.setNativeValue(search, '');
-  return true;
+  const fieldVisible = () => [...document.querySelectorAll(
+    `[data-test-subj='field-${escaped}-showDetails'], [data-test-subj='dscFieldListPanelField-${escaped}'], [data-test-subj='fieldToggle-${escaped}']`
+  )].some(node => node.getClientRects().length && !node.closest?.('[inert]'));
+  if (fieldVisible()) return;
+  const search = document.querySelector("[data-test-subj='fieldListFiltersFieldSearch']");
+  if (search?.value) {
+    host.setNativeValue(search, '');
+    await host.wait(100, signal);
+  }
+  if (fieldVisible()) return;
+  for (const [group, activity] of [
+    ['fieldListGroupedAvailableFields', 'Open Available fields to find this field.'],
+    ['fieldListGroupedSelectedFields', 'Open Selected fields to find this field.'],
+  ]) {
+    const header = document.querySelector(`[data-test-subj='${group}'] button.euiAccordion__button[aria-expanded='false']`);
+    if (!header) continue;
+    await host.pointAt(header, coach, timingScale, signal, activity, {activate: true, hold: false});
+    await host.wait(100, signal);
+    if (fieldVisible()) return;
+  }
 }
 
 globalThis.KibanaApplicationAdapters.push({
@@ -65,10 +80,18 @@ globalThis.KibanaApplicationAdapters.push({
 
   // Back to the documents from Field statistics, so a result row can be opened.
   async showDocuments(host, coach, timingScale, signal) {
-    if (!this.fieldStatisticsShown()) return;
-    const tab = await waitForSelector("[data-test-subj='dscViewModeDocumentButton']", 8000, signal);
-    await host.pointAt(tab, coach, timingScale, signal, 'Switch back to Documents.', {activate: true, hold: false});
-    await host.waitFor('kibana.first_result', 15000, signal);
+    const switched = this.fieldStatisticsShown();
+    if (switched) {
+      const tab = await waitForSelector("[data-test-subj='dscViewModeDocumentButton']", 8000, signal);
+      await host.pointAt(tab, coach, timingScale, signal, 'Switch back to Documents.', {activate: true, hold: false});
+    }
+    // Discover can collapse the entire table while leaving the histogram visible.
+    // Restore it through Kibana's own Show table control before resolving a row.
+    const show = document.querySelector("[data-test-subj='dscShowTableButton']");
+    if (show?.getClientRects().length) {
+      await host.pointAt(show, coach, timingScale, signal, 'Show the documents table.', {activate: true, hold: false});
+    }
+    if (switched || show) await host.waitFor('kibana.first_result', 15000, signal);
   },
 
   // Open the documents just before and after the open event (verified 9.5.2: the document's
@@ -123,7 +146,7 @@ globalThis.KibanaApplicationAdapters.push({
       && panel.querySelector("[data-test-subj='fieldPopoverHeader_fieldDisplayName']")?.textContent?.trim() === field);
     if (open()) return open();
     const escaped = cssEscape(field);
-    showAllFields(host, field);
+    await revealField(host, coach, timingScale, signal, field);
     const button = await waitForSelector([`[data-test-subj='field-${escaped}-showDetails']`, `[data-test-subj='dscFieldListPanelField-${escaped}'] button`], 20000, signal);
     await host.pointAt(button, coach, timingScale, signal, activity, {activate: true, hold: false, targetName: null});
     const deadline = Date.now() + 5000;
@@ -297,7 +320,7 @@ globalThis.KibanaApplicationAdapters.push({
     // The field name comes from the command; fall back to the registry target otherwise.
     if (command.type === 'add_column' || command.type === 'remove_column') {
       const field = command.value?.field;
-      showAllFields(host, field);
+      await revealField(host, coach, timingScale, signal, field);
       const toggle = field ? await waitForSelector(`[data-test-subj='fieldToggle-${cssEscape(field)}']`, 20000, signal) : null;
       const target = toggle || await host.waitFor(command.target, 20000, signal);
       const verb = command.type === 'add_column' ? 'Add' : 'Remove';
@@ -314,7 +337,7 @@ globalThis.KibanaApplicationAdapters.push({
     if ((command.type === 'open_field_statistics' || command.type === 'inspect_field') && command.value?.field) {
       const field = command.value.field;
       const escaped = cssEscape(field);
-      showAllFields(host, field);
+      await revealField(host, coach, timingScale, signal, field);
       const target = await waitForSelector([
         `[data-test-subj='field-${escaped}-showDetails']`,
         `[data-test-subj='dscFieldListPanelField-${escaped}'] button`,

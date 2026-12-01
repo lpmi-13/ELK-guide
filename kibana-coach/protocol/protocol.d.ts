@@ -203,6 +203,9 @@ export interface DemonstrationStepCommand extends CommandBase {
   mode: 'demonstration';
   type: StepCommandType;
   value: CommandValue;
+  /** Search earned before this step, used when the learner changes Kibana during the demonstration. */
+  restore_state: RestoreState;
+  result_state: RestoreState;
 }
 
 /** The demonstration's last step: show the summary (the answer step, rewritten by the service). */
@@ -227,6 +230,7 @@ export interface GuidedStepCommand extends CommandBase {
   value: CommandValue;
   walkthrough: Walkthrough;
   restore_state: RestoreState;
+  result_state: RestoreState;
   /** Active seconds before the coach checks in; never under 45. */
   pace_seconds: number;
   /** How many hints the step has, and how many the learner has already seen. */

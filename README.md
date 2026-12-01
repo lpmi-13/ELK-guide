@@ -184,6 +184,21 @@ PW_CHANNEL=chrome node coach-audit.mjs --scenario http-error-regression --case d
 PW_CHANNEL=chrome node coach-audit.mjs --all --surface dashboard                                   # the manual catalog sweep, one surface at a time
 ```
 
+**Explore mistakes in Discover.** `scenario-recorder/gremlin.mjs` starts a fresh run per episode and mode. The baseline scope uses a seeded mix of searches, time windows, filter removal, reloads, coach controls, answer values, and pauses. The expanded scope also clicks visible chart, field sidebar, menu, flyout, page chrome, and coach card targets. Its action log records click coordinates, element details, URLs, open overlays, and coach state before and after each action. After navigation it tries browser Back and then reload to resume the investigation; intentional Stop and a visible route to restart are separate outcomes. A failure writes the action sequence, coach events, screenshots, DOM, and Playwright trace under `recordings/gremlin/<time>/`; each episode's `summary.json` includes a replay command. Asynchronous UI timing can still change the outcome. `challenge` is the code name for solo mode.
+
+```sh
+cd scenario-recorder
+PW_CHANNEL=chrome node gremlin.mjs --scenario http-error-regression --seed 41 --episodes 2 --actions 8
+PW_CHANNEL=chrome node gremlin.mjs --scope expanded --seed 52 --episodes 2 --actions 8 --viewport 960x720
+PW_CHANNEL=chrome node gremlin.mjs --scope expanded --stop-at 0 --mode challenge --actions 1  # classify Stop and restart
+PW_CHANNEL=chrome node gremlin.mjs --scope expanded --navigate-at 0 --mode challenge --actions 2  # leave Discover through Kibana's menu, then try Back
+PW_CHANNEL=chrome node gremlin.mjs --replay ../recordings/gremlin/TIME/EPISODE  # replay its exact actions
+```
+
+`--timeout` sets the minutes available after the run launches (default 10). A completed episode passes when the mode's recovery route reaches a debrief and the existing browser audit finds no misleading coach result or broken UI. An intentional Stop or navigation that only permits a restart passes if the launcher still offers Start; its `outcome` names that result instead of claiming completion. Review the trace before treating a failed episode as a product bug. The runner does not use the scenario's answer or call the coach adapter.
+
+The [gremlin testing ledger](scenario-recorder/GREMLIN_TESTING_LEDGER.md) records browser batches, findings, fixes, and remaining scope.
+
 The launcher lists only the MVP track; set `SCENARIO_TRACK=all` in `.env` (and recreate `scenario-controller`) to start every pack from it. Without that, the sweep starts other packs through the same API call and handoff the launcher makes, and notes it.
 
 For a full smoke test, follow startup and ingestion with:
