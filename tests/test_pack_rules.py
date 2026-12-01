@@ -201,7 +201,9 @@ class PackRuleTests(unittest.TestCase):
         """A ranking over all traffic depends on the window: background traffic keeps arriving, so the
         busiest value in a window that runs to now can change while a learner is away, and a step whose
         answer was the busiest value would then point at something else. Steps name their lead instead
-        (a value from the briefing), or rank only failures, which background traffic never adds to."""
+        (a value from the briefing), or rank only failures, which background traffic never adds to. The
+        server-errors pack starts from the most common value only because its background traffic keeps
+        that value on top at any delay (noise_lead; checked by test_randomization)."""
         ranking = re.compile(r"\b(busiest|with the most requests|most of the (window|requests)|most traffic|less traffic|more traffic)\b", re.IGNORECASE)
         for entry in CATALOG:
             session = self.session(entry, 2)

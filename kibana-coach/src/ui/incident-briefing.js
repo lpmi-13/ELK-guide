@@ -50,7 +50,10 @@ class IncidentBriefing {
     }[mode] || {label: mode, action: 'Begin investigation', waiting: 'Investigation begins', back: 'Return to the investigation'};
   }
 
-  show(briefing, {review = false} = {}) {
+  // `ready` (a promise) holds the briefing in its loading state until Kibana can answer a click: it can be
+  // read meanwhile, but its button waits and its countdown has not started. Kibana's start-up scripts
+  // keep the page from responding at all while they run, so a live button would seem to do nothing.
+  show(briefing, {review = false, ready = null} = {}) {
     if (this.active) return this.active.promise;
     const dialog = this.node('dialog', 'incident-briefing');
     dialog.setAttribute('aria-labelledby', 'incident-briefing-title');
@@ -102,22 +105,32 @@ class IncidentBriefing {
     }
     main.append(eyebrow, title, factList);
 
+    const copy = this.modeCopy(briefing.mode);
     const footer = this.node('footer', 'briefing-footer');
     const timing = this.node('div', 'briefing-timing');
     let seconds;
+    let countdownText;
     if (!review) {
-      const countdownText = this.node('span', 'briefing-countdown-copy');
+      countdownText = this.node('span', 'briefing-countdown-copy');
       seconds = this.node('strong', 'briefing-seconds');
-      countdownText.append(document.createTextNode(`${this.modeCopy(briefing.mode).waiting} in `), seconds);
+      countdownText.append(document.createTextNode(`${copy.waiting} in `), seconds);
       const timerTrack = this.node('span', 'briefing-timer-track');
       timerTrack.append(this.node('span', 'briefing-timer-fill'));
       timing.append(countdownText, timerTrack);
     }
-    const begin = this.node('button', 'briefing-begin', review ? this.modeCopy(briefing.mode).back : this.modeCopy(briefing.mode).action);
+    const begin = this.node('button', 'briefing-begin', review ? copy.back : copy.action);
     begin.type = 'button';
     footer.classList.toggle('review', review);
     if (!review) footer.append(timing);
     footer.append(begin);
+    const loading = !review && Boolean(ready);
+    if (loading) {
+      footer.classList.add('loading');
+      countdownText.hidden = true;
+      timing.prepend(this.node('span', 'briefing-loading-copy', 'Kibana is still opening. Read the briefing while it loads.'));
+      begin.disabled = true;
+      begin.textContent = 'Opening Kibana…';
+    }
 
     dialog.append(hero, main, footer);
     this.root.append(dialog);
@@ -125,20 +138,21 @@ class IncidentBriefing {
     let resolvePromise;
     const promise = new Promise(resolve => { resolvePromise = resolve; });
     const duration = Math.max(0, Number(briefing.duration_ms) || 30_000);
-    const startedAt = Date.now();
+    let startedAt = Date.now();
     let interval;
     let timeout;
     const updateCountdown = () => {
       const remaining = Math.max(0, duration - (Date.now() - startedAt));
       seconds.textContent = `0:${String(Math.ceil(remaining / 1000)).padStart(2, '0')}`;
     };
+    let waiting = loading;
     const dismiss = () => {
       if (dialog.open) dialog.close('continue');
     };
-    begin.addEventListener('click', dismiss);
+    begin.addEventListener('click', () => { if (!waiting) dismiss(); });
     dialog.addEventListener('cancel', event => {
       event.preventDefault();
-      dismiss();
+      if (!waiting) dismiss();
     });
     dialog.addEventListener('close', () => {
       clearInterval(interval);
@@ -148,19 +162,41 @@ class IncidentBriefing {
       resolvePromise();
     }, {once: true});
 
-    this.active = {briefing, dialog, promise, dismiss};
-    dialog.showModal();
-    if (!review) {
+    const startCountdown = () => {
+      waiting = false;
+      startedAt = Date.now();
       updateCountdown();
       interval = setInterval(updateCountdown, 250);
       timeout = setTimeout(dismiss, duration);
+      const fill = dialog.querySelector('.briefing-timer-fill');
+      // Settle the empty bar (after the loading stripe) before it starts to fill.
+      fill.getBoundingClientRect();
       requestAnimationFrame(() => {
-        const fill = dialog.querySelector('.briefing-timer-fill');
         fill.style.transitionDuration = `${duration}ms`;
         fill.style.transform = 'scaleX(1)';
       });
+    };
+
+    this.active = {briefing, dialog, promise, dismiss};
+    dialog.showModal();
+    if (loading) {
+      // Keep the focus inside the dialog while its only button is disabled.
+      dialog.tabIndex = -1;
+      dialog.focus();
+      Promise.resolve(ready).catch(() => {}).then(() => {
+        if (!dialog.open) return;
+        footer.classList.remove('loading');
+        timing.querySelector('.briefing-loading-copy')?.remove();
+        countdownText.hidden = false;
+        begin.disabled = false;
+        begin.textContent = copy.action;
+        startCountdown();
+        begin.focus();
+      });
+    } else {
+      if (!review) startCountdown();
+      begin.focus();
     }
-    begin.focus();
     return promise;
   }
 
@@ -194,8 +230,13 @@ class IncidentBriefing {
     .briefing-facts { display:grid;gap:14px;margin:0;padding:20px 22px;list-style:none;border:1px solid #d8e2e9;border-radius:12px;background:#fff;box-shadow:0 3px 12px #18364e0a; }.briefing-fact { position:relative;padding:0 0 0 22px; }.briefing-fact::before { content:"";position:absolute;left:2px;top:7px;width:8px;height:8px;border-radius:50%;background:#1784a8;box-shadow:0 0 0 4px #1784a815; }.briefing-fact p { margin:0;color:#21394a;font-size:14px;line-height:1.5; }
     .briefing-footer { position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 30px;border-top:1px solid #d6e0e7;background:#fff;box-shadow:0 -8px 28px #1730470c; }.briefing-footer.review { justify-content:flex-end; }.briefing-timing { flex:1;min-width:150px; }.briefing-countdown-copy { display:block;margin-bottom:7px;color:#5c7080;font-size:12px; }.briefing-seconds { color:#163247;font-variant-numeric:tabular-nums; }.briefing-timer-track { display:block;width:min(320px,100%);height:5px;overflow:hidden;border-radius:5px;background:#d9e5ec; }.briefing-timer-fill { display:block;width:100%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#0b8fbe,#43c79e);transform:scaleX(0);transform-origin:left;transition-property:transform;transition-timing-function:linear; }
     .briefing-begin { flex:0 0 auto;border:0;border-radius:8px;padding:10px 16px;background:#0879a5;color:#fff;font:700 13px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 5px 14px #0879a52e;cursor:pointer; }.briefing-begin:hover { background:#06688e; }.briefing-begin:focus-visible { outline:3px solid #55bde4;outline-offset:3px; }
+    .briefing-begin:disabled { background:#d9e5ec;color:#4d6475;box-shadow:none;cursor:progress; }
+    .briefing-loading-copy { display:block;margin-bottom:7px;color:#5c7080;font-size:12px; }
+    .briefing-footer.loading .briefing-timer-fill { width:35%;transform:translateX(-100%);transition:none;animation:briefing-loading 1.3s ease-in-out infinite; }
+    @keyframes briefing-loading { to { transform:translateX(290%); } }
+    dialog.incident-briefing:focus { outline:none; }
     @media (max-width:700px) { dialog.incident-briefing { width:calc(100vw - 16px);max-height:calc(100vh - 16px);border-radius:13px; }.briefing-hero { height:170px; }.briefing-hero-shade { padding:14px; }.briefing-source { max-width:64%; }.briefing-source-copy small { display:none; }.briefing-status { flex-direction:column;align-items:flex-end; }.briefing-main { padding:20px 18px 16px; }.incident-briefing h1 { margin-bottom:18px;font-size:23px; }.briefing-eyebrow { flex-wrap:wrap; }.briefing-footer { padding:13px 18px; } }
-    @media (prefers-reduced-motion:reduce) { .briefing-timer-fill { transition:none!important; } dialog.incident-briefing::backdrop { backdrop-filter:none; } }
+    @media (prefers-reduced-motion:reduce) { .briefing-timer-fill { transition:none!important; } .briefing-footer.loading .briefing-timer-fill { animation:none;transform:none; } dialog.incident-briefing::backdrop { backdrop-filter:none; } }
   `;
 }
 

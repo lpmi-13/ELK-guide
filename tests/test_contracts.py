@@ -176,7 +176,7 @@ class ContractTests(unittest.TestCase):
         self.assertLess(heartbeat, idle_timeout * 1000 / 2)
         self.assertIn("clearInterval(this.heartbeat);", client)
         self.assertIn("currentCommand?.command_id === command.command_id) return;\n      // A reconnect", content)
-        self.assertIn("if (['request_answer', 'request_diagnosis'].includes(command.type) && command.mode !== 'demonstration' &&", content)
+        self.assertIn("if (['request_answer', 'request_diagnosis', 'investigate'].includes(command.type) && command.mode !== 'demonstration' &&", content)
 
     def test_expand_document_is_reported_only_once_the_document_is_open(self):
         discover = (ROOT / "kibana-coach/src/adapters/discover.js").read_text(encoding="utf-8")
@@ -251,7 +251,9 @@ class ContractTests(unittest.TestCase):
             self.assertIn(f"{mode}:", briefing)
         self.assertIn("case 'incident_briefing': this.onBriefing?.(message)", client)
         self.assertIn("message_type: 'briefing_ack'", client)
-        self.assertIn("await coach.showBriefing(briefing)", content)
+        # The briefing shows while Kibana starts; its button and countdown wait until Kibana can respond.
+        self.assertIn("await coach.showBriefing(briefing, {ready: adapter.whenInteractive()})", content)
+        self.assertIn("begin.disabled = true", briefing)
         self.assertIn('elif message_type == "briefing_ack":', learning_service)
         self.assertIn("build_incident_briefing(session)", learning_service)
         self.assertIn("'src/ui/incident-briefing.js'", bootstrap)
@@ -266,8 +268,8 @@ class ContractTests(unittest.TestCase):
         self.assertIn("this.briefing.show(this.currentBriefing, {review: true})", coach)
         self.assertIn("command.mode === 'demonstration' || !this.currentBriefing", coach)
         self.assertIn("command.mode !== 'demonstration'", coach)
-        self.assertIn("show(briefing, {review = false} = {})", briefing)
-        self.assertIn("review ? this.modeCopy(briefing.mode).back", briefing)
+        self.assertIn("show(briefing, {review = false, ready = null} = {})", briefing)
+        self.assertIn("review ? copy.back : copy.action", briefing)
         self.assertIn("back: 'Return to guided practice'", briefing)
         self.assertIn("if (!review) {", briefing)
 

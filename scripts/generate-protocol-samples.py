@@ -77,6 +77,8 @@ class FakeNetwork:
                     run["reclaim_at"] = (datetime.now(timezone.utc) + timedelta(seconds=controller.COMPLETED_RETENTION_SECONDS)).isoformat()
             return 200, controller.public_state(run)
         if url.startswith(server.ELASTICSEARCH_URL):
+            if "/_count" in url:
+                return 200, {"count": self.hits}
             if "/_query" in url:
                 return 200, {"columns": [{"name": "url.path", "type": "keyword"}, {"name": "failures", "type": "long"}], "values": [["/checkout", 42], ["/cart", 3]]}
             return 200, {"hits": {"total": {"value": self.hits, "relation": "eq"}, "hits": []},
@@ -239,6 +241,17 @@ def finish(session):
         if session["feedback"]:
             samples.body("feedback", session["feedback"], "guided")
         return
+    if session["mode"] == "challenge" and server.solo_supported(session):
+        # A Discover challenge ends when the learner presses I finished, with the evidence in view and pinned.
+        target = server.solo_target(session)
+        search, fields = target["search"], target["fields"]
+        time = search.get("time") or search.get("baseline_time") or {}
+        view = {"app": "discover", "time_from": time.get("from"), "time_to": time.get("to") or "now", "language": "kql",
+                "query": search.get("query") or "", "filters": search.get("filters") or []}
+        samples.message(server.next_command(session))
+        samples.body("feedback", server.submit_answer(session, {"view": view, "pinned": fields}), "solo")
+        samples.message(server.complete_message(session))
+        return
     command = server.next_command(session)
     samples.message(command)
     feedback = server.submit_answer(session, answer_for(session))
@@ -293,6 +306,9 @@ def build():
             # A reload after completion: the service says the session is complete.
             samples.message(server.complete_message(session))
             samples.body("run", controller.public_state(network.runs[session["run_id"]]))
+    # Solo practice finished before anything was pinned: not solved, with what was missing.
+    unsolved = new_session("rare-error-signature", "challenge", seed=20261113)
+    samples.body("feedback", server.submit_answer(unsolved, {"pinned": []}), "solo")
     # Hints: none for the step, and hints off in a challenge.
     session = new_session("http-error-regression", "guided")
     goals = server.playbook_goals(session)

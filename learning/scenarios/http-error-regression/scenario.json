@@ -965,6 +965,12 @@
     "seeded_events": {
       "signal_count": 32,
       "noise_count": 90,
+      "noise_lead": {
+        "service": "${param.incident.decoy_service}",
+        "method": "GET",
+        "path": "${param.incident.decoy_path}",
+        "share": 0.4
+      },
       "signal": {
         "service": {
           "name": "${param.incident.service}",

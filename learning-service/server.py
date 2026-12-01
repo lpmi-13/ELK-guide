@@ -936,6 +936,166 @@ def outcome_evidence(session, action):
             "match": expected_count > 0 and learner_count == expected_count == both}
 
 
+# A challenge (the launcher's solo practice) has no answer form and scores no route. The learner presses
+# "I finished" when they have found the problem, and it is solved if their own Discover then holds the
+# incident's evidence, however they got there: every record in view matches the search the reference route
+# reads at its evidence step, their window cuts none of the incident's records off, and a field that shows
+# the evidence is pinned in the document viewer.
+
+def _field_base(field):
+    return re.sub(r"\.(keyword|text)$", "", str(field or ""))
+
+
+def solo_target(session):
+    """What a challenge must reach: the reference route's evidence step, the search that step is read in
+    (every earlier step's reference action, replayed), and the fields that count as its evidence when
+    pinned. A step that pins a document's fields counts any of them; a Field statistics step counts the
+    field that carries the answer (its ``primary_field``)."""
+    if session.get("solo_target"):
+        return session["solo_target"]
+    goals = [goal for goal in playbook_goals(session) if goal.get("reference_action", {}).get("command") not in {"request_answer", "request_diagnosis"}]
+    focused = [goal for goal in goals if (goal.get("demonstration") or {}).get("evidence_focus", {}).get("kind") in {"document", "field_cardinality"}]
+    evidence = next((goal for goal in goals if goal["id"] == "inspect"), None) or (focused[-1] if focused else None)
+    search = {"baseline_time": opening_time(session), "time": None, "filters": [], "query": None}
+    for goal in goals:
+        if goal is evidence:
+            break
+        apply_reference(search, goal, session)
+    focus = substitute((evidence or {}).get("demonstration", {}).get("evidence_focus") or {}, session)
+    reference_fields = [field for field in focus.get("fields") or [] if isinstance(field, str) and field]
+    fields = [focus["primary_field"]] if focus.get("kind") == "field_cardinality" and focus.get("primary_field") else reference_fields
+    target = {"goal": evidence["id"] if evidence else None, "search": search, "fields": fields, "reference_fields": reference_fields}
+    session["solo_target"] = target
+    return target
+
+
+def solo_supported(session):
+    """Whether this challenge finishes by itself (solo_target): a Discover investigation whose evidence is
+    a narrowed KQL search with fields to pin. Other surfaces (dashboards, APM, ES|QL...) keep the answer form."""
+    target = solo_target(session)
+    search = target["search"]
+    app = session["manifest"]["scenario"].get("starting_view", {}).get("app", "discover")
+    return app == "discover" and bool(target["fields"]) and bool(search.get("filters") or search.get("query"))
+
+
+def track_pins(session, action):
+    """The fields pinned in the document viewer, as the coach last reported them."""
+    for source in (action.get("details") or {}, action.get("state_after") or {}):
+        if isinstance(source.get("pinned"), list):
+            session["pinned"] = [field for field in source["pinned"] if isinstance(field, str)]
+            return
+
+
+def solo_period(session, search):
+    """The incident's own stretch, as (from, to): from the moment a scope window must reach (the onset, a
+    rollout, or when it was noticed) to its end if it has one, else now, each a minute inside to forgive
+    a window rounded to the histogram's bars. Without a known moment, the evidence step's own window."""
+    moments = incident_moments(session["manifest"], session.get("detected_offset_minutes"))
+    reference = window_reference(moments)
+    time = search.get("time") or search.get("baseline_time") or {}
+    if reference is None:
+        return time.get("from"), time.get("to") or "now"
+    grace = timedelta(minutes=TIME_WINDOW_TOLERANCE_MINUTES)
+    ends = iso_instant(moments["end"] - grace) if "end" in moments else "now"
+    return iso_instant(reference["at"] + grace), ends
+
+
+def solo_counts(session, view, search):
+    """[in view, in view and the evidence search, the evidence in the incident's stretch, the same in
+    view] record counts, or None when that can't be told (a view or search this service can't read as
+    KQL, or Elasticsearch didn't answer). The first pair says whether everything in view belongs to the
+    evidence; the second whether the view holds all of it."""
+    learner = view_query(view)
+    evidence = view_query({"language": "kql", "query": search.get("query") or "", "filters": search.get("filters") or []})
+    start, end = solo_period(session, search)
+    period = {"range": {"@timestamp": {key: value for key, value in (("gte", start), ("lte", end)) if value}}}
+    if learner is None or evidence is None:
+        return None
+    counts = []
+    for query in (learner, {"bool": {"filter": [learner, evidence]}}, {"bool": {"filter": [evidence, period]}},
+                  {"bool": {"filter": [learner, evidence, period]}}):
+        try:
+            status, result = http_json(f"{ELASTICSEARCH_URL}/lab-{session['run_id']}/_count?allow_no_indices=true", "POST", {"query": query})
+        except (OSError, ValueError):
+            return None
+        if status != 200:
+            return None
+        counts.append(int((result or {}).get("count", 0)))
+    return counts
+
+
+def solo_progress(session):
+    """How the learner's investigation stands as they finish: {solved, missing, pinned, counts}. Each
+    line in ``missing`` says what was still wrong without naming the answer."""
+    target = solo_target(session)
+    pinned = {_field_base(field) for field in session.get("pinned") or []}
+    shown = [field for field in target["fields"] if _field_base(field) in pinned]
+    view = session.get("view") or {}
+    counts = None
+    if str(view.get("language") or "kql").casefold() in {"kql", "kuery"}:
+        counts = solo_counts(session, view, target["search"])
+    missing = []
+    if counts is None:
+        missing.append("Your search couldn't be checked. Use a KQL search or filter pills in Discover.")
+    else:
+        if counts[0] == 0:
+            missing.append("Your search showed no events.")
+        elif counts[0] != counts[1]:
+            missing.append("Your search also kept events that don't show the problem.")
+        if counts[0] and counts[3] < counts[2]:
+            missing.append("Some of the incident's events were not in view. Check the time window and the search.")
+    if target["fields"] and not shown:
+        missing.append("No field that explains the problem was pinned in an open event.")
+    return {"solved": not missing, "missing": missing, "pinned": shown, "counts": counts}
+
+
+def finish_solo(session, payload):
+    """The learner pressed I finished: judge the view and pins the coach reports with it, and complete the
+    run either way. A second press gets the same debrief."""
+    if session["feedback"]:
+        return session["feedback"]
+    details = {"pinned": payload["pinned"]} if isinstance(payload.get("pinned"), list) else {}
+    synthetic = {"protocol_version": 2, "run_id": session["run_id"], "session_id": session["id"], "sequence": session["last_action_sequence"] + 1,
+                 "type": "answer_submitted", "actor": "learner", "observed_at": now_iso(), "details": details}
+    if isinstance(payload.get("view"), dict):
+        synthetic["view"] = payload["view"]
+    session["answer"] = {"finished": True}
+    record_action(session, synthetic)
+    session["feedback"] = solo_feedback(session, solo_progress(session))
+    transition_run(session, "COMPLETED")
+    return session["feedback"]
+
+
+def solo_feedback(session, progress):
+    """A finished challenge's debrief: solved or not, what was still missing, what the learner's view held,
+    the evidence they pinned, how long it took, and the problem the evidence shows. The route taken is not
+    judged (no detours: the reference route is there to compare)."""
+    scenario = session["manifest"]["scenario"]
+    target = solo_target(session)
+    summary = substitute(session["playbook"].get("demonstration_summary") or {}, session)
+    answer = summary.get("answer") or substitute(scenario.get("truth", {}).get("answers", {}), session)
+    read_at = parse_instant(session.get("briefing_read_at"))
+    events = (progress.get("counts") or [0])[0]
+    pinned = {_field_base(field) for field in session.get("pinned") or []}
+    return {
+        "scored": True,
+        "solo": True,
+        "solved": progress["solved"],
+        "missing": progress["missing"],
+        "title": str(scenario.get("title") or "Challenge"),
+        "total": 100 if progress["solved"] else 0,
+        "summary": ("Solved. Your search kept only the events that show the problem, with none of them missing, and you pinned the evidence in one of them."
+                    if progress["solved"] else "Not solved. This is what was still missing when you finished."),
+        "events": events,
+        "pinned": [field for field in target["reference_fields"] if _field_base(field) in pinned] or progress.get("pinned") or [],
+        "reference_pinned": target["reference_fields"],
+        "problem": str(answer.get("conclusion") or answer.get("finding") or ""),
+        "seconds_active": int((datetime.now(timezone.utc) - read_at).total_seconds()) if read_at else None,
+        "reference_steps": [goal.get("title", goal["id"]) for goal in playbook_goals(session)
+                            if goal.get("reference_action", {}).get("command") not in {"request_answer", "request_diagnosis"}],
+    }
+
+
 def next_command(session, *, reconnect=False):
     if not session["run_ready"] or (session["paused"] and not reconnect):
         return None
@@ -963,7 +1123,11 @@ def next_command(session, *, reconnect=False):
     if session["mode"] == "demonstration" and command_type in {"request_diagnosis", "request_answer"}:
         command_type = "show_debrief"
         command_value = substitute(session["playbook"]["demonstration_summary"], session)
-    if session["mode"] == "challenge" and command_type not in {"request_diagnosis", "request_answer"}:
+    if session["mode"] == "challenge" and solo_supported(session):
+        # No answer form: the coach only says how the investigation ends (see solo_target).
+        command_type = "investigate"
+        command_value = None
+    elif session["mode"] == "challenge" and command_type not in {"request_diagnosis", "request_answer"}:
         command_type = "orient"
         command_value = None
     explanation = step.get("demonstration", {}) if session["mode"] == "demonstration" else {}
@@ -1452,12 +1616,18 @@ def record_action(session, action):
         session["pending_command"] = None
         session["feedback"] = guided_feedback(session)
         transition_run(session, "COMPLETED")
+    if session["mode"] == "challenge" and action.get("actor") != "tutorial":
+        # Solo practice is judged when the learner presses I finished (finish_solo), on these pins.
+        track_pins(session, action)
     return evaluation
 
 
 def submit_answer(session, payload):
     """Score a challenge's (or a demonstration's reference) answer and complete the run. A demonstration's
-    feedback carries its summary, so a reloaded tab can show it again."""
+    feedback carries its summary, so a reloaded tab can show it again. Solo practice (a Discover challenge)
+    sends no answer: I finished sends its view and pins (finish_solo)."""
+    if session["mode"] == "challenge" and solo_supported(session):
+        return finish_solo(session, payload)
     session["answer"] = payload
     actor = "tutorial" if session["mode"] == "demonstration" else "learner"
     synthetic = {"protocol_version": 2, "run_id": session["run_id"], "session_id": session["id"], "sequence": session["last_action_sequence"] + 1, "type": "answer_submitted", "actor": actor, "observed_at": now_iso(), "details": payload}
@@ -1778,7 +1948,7 @@ class Handler(BaseHTTPRequestHandler):
                         send_frame(connection, json.dumps(error_message(error)))
                         continue
                     send_frame(connection, json.dumps(action_result_message(session, message["action"], evaluation)))
-                    # A challenge's answer form is already open; re-sending it would reset what the learner typed.
+                    # A challenge's card stays as it is while the investigation behind it progresses.
                     if evaluation["goals_progressed"] and not session["paused"] and session["mode"] != "challenge":
                         command = next_command(session)
                         if command:

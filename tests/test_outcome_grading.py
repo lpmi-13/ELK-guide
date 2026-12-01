@@ -139,7 +139,7 @@ class OutcomeMeasurementTests(unittest.TestCase):
 class ClientErrorDataTests(unittest.TestCase):
     def test_the_server_errors_pack_has_client_errors_that_a_search_from_450_would_keep(self):
         """`status_code >= 450` and `>= 500` differ only if there are 4xx responses where the step looks:
-        after the first guess is left out, inside the window the coach recommends."""
+        after the most common value is left out, inside the window the coach recommends."""
         for seed in range(12):
             template = json.loads((ROOT / "learning/scenarios/http-error-regression/scenario.json").read_text())
             manifest = controller.materialize(template, seed, run_id=f"run-{seed:012d}")

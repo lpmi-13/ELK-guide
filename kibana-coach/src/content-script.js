@@ -936,7 +936,7 @@ function startIncidentCoach() {
       try {
         const feedback = await client.getFeedback();
         observer?.stop();
-        coach.showCompletion(client.mode);
+        coach.showCompletion(client.mode, {solved: 'solved' in feedback ? feedback.solved : null});
         coach.stopObserving();
         showFeedback(feedback);
         watchExploration();
@@ -1000,7 +1000,9 @@ function startIncidentCoach() {
       // Hold the boot overlay behind the briefing, then reveal the now-loaded
       // Kibana once the learner dismisses it — never a bare frame in between.
       window.__coachBootOverlay?.hold();
-      await coach.showBriefing(briefing);
+      // The briefing arrives while Kibana is still starting, so it can be read during the load. Its
+      // button and countdown wait until Kibana can respond to them.
+      await coach.showBriefing(briefing, {ready: adapter.whenInteractive()});
       window.__coachBootOverlay?.release();
       client.acknowledgeBriefing(briefing);
     };
@@ -1024,7 +1026,7 @@ function startIncidentCoach() {
           currentCommand?.command_id === command.command_id) return;
       // A reconnect re-sends the command on screen. An answer form that is already up keeps what the
       // learner has typed into it.
-      if (['request_answer', 'request_diagnosis'].includes(command.type) && command.mode !== 'demonstration' &&
+      if (['request_answer', 'request_diagnosis', 'investigate'].includes(command.type) && command.mode !== 'demonstration' &&
           currentCommand?.command_id === command.command_id) return;
       // A new guided step means the one being walked through is already complete (e.g. the learner's
       // own action satisfied it), so stop explaining it rather than narrate over the next step.
@@ -1172,6 +1174,12 @@ function startIncidentCoach() {
       completeReadingBeat?.();
     };
     coach.onStop = () => {
+      // Solo practice has no other way out: Stop (pressed twice, see the panel) ends the run and goes back
+      // to the scenario list, as closing a finished investigation does.
+      if (currentCommand?.type === 'investigate' && !investigationFinished) {
+        coach.onReturnToMenu?.();
+        return;
+      }
       hiddenTabPaused = false;
       executionController?.abort();
       currentCommand = null;
@@ -1189,6 +1197,26 @@ function startIncidentCoach() {
       carriedResult = null;
       heldCommand = null;
       coach.stop();
+    };
+    // Solo practice ends when the learner says so: what they have on screen and pinned now is judged.
+    coach.onFinish = async () => {
+      if (investigationFinished) return;
+      coach.setFinishing(true);
+      try {
+        const feedback = await client.submitDiagnosis({
+          view: client.currentView?.() || null,
+          pinned: KibanaActionObserver.pinnedFields?.() || [],
+          client_utc_offset_minutes: new Date().getTimezoneOffset(),
+        });
+        investigationFinished = true;
+        debriefShown = true;
+        coach.showCompletion('challenge', {solved: 'solved' in feedback ? feedback.solved : null});
+        coach.debrief.show(feedback);
+        watchExploration();
+      } catch (error) {
+        coach.setFinishing(false);
+        coach.toast(error.message, true);
+      }
     };
     coach.onDiagnosis = async answer => {
       try {

@@ -69,6 +69,10 @@ class IncidentDebrief {
   }
 
   show(feedback) {
+    if (feedback.solo) {
+      this.showSolo(feedback);
+      return;
+    }
     const dialog = document.createElement('dialog');
     dialog.className = 'incident-debrief';
     if (feedback.assistance?.step_count != null) {
@@ -165,8 +169,74 @@ class IncidentDebrief {
     }
     answers.hidden = !(feedback.answer_review || []).length;
     dialog.querySelector('.debrief-route span').textContent = (feedback.reference_steps || feedback.reference_route || []).join(' → ');
-    // Challenge mode has no live feedback, so the dead ends and drift it recorded are shown here, one
-    // line each. A window that missed the incident comes with what happened, in clock time.
+    // Challenge mode has no live feedback, so the dead ends and drift it recorded are shown here.
+    this.renderDetours(dialog, detourSteps);
+    this.wireFooter(dialog);
+    this.root.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.showModal();
+  }
+
+  // Solo practice finishes only once it is solved, so its debrief has no score: the problem the evidence
+  // shows, what the learner's own view held, and the reference route for comparison. The route taken is
+  // the learner's own, so nothing here judges it (no detours).
+  showSolo(feedback) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'incident-debrief solo-debrief';
+    dialog.innerHTML = `<form method="dialog"><button class="dialog-close" aria-label="Close debrief">×</button></form>
+      <p class="solo-eyebrow"></p>
+      <h2></h2>
+      <div class="incident-problem"><strong>Problem found</strong><p></p></div>
+      <ul class="demo-checks"></ul>
+      <details class="solo-route"><summary>How the reference investigation went</summary><ol></ol></details>
+      ${this.footer('debrief-footer')}`;
+    dialog.querySelector('h2').textContent = feedback.title || 'Challenge';
+    const solved = feedback.solved !== false;
+    dialog.classList.toggle('solo-unsolved', !solved);
+    dialog.querySelector('.solo-eyebrow').textContent = solved ? 'Challenge · solved' : 'Challenge · not solved';
+    const problemBox = dialog.querySelector('.incident-problem');
+    problemBox.querySelector('p').textContent = feedback.problem || '';
+    problemBox.hidden = !feedback.problem;
+    const pinned = feedback.pinned || [];
+    const others = (feedback.reference_pinned || []).filter(field => !pinned.includes(field));
+    // Solved: what the view held. Not solved: what was still missing (never the answer itself, which the
+    // "Problem found" box above now shows).
+    const lines = (solved ? [
+      `Your search kept only the events that show the problem (${feedback.events} of them), with none of them missing.`,
+      pinned.length ? `You pinned ${IncidentDebrief.list(pinned)} in one of them.${others.length ? ` The reference investigation also pins ${IncidentDebrief.list(others)}.` : ''}` : '',
+    ] : [...(feedback.missing || [])]).filter(Boolean);
+    if (feedback.seconds_active != null) lines.push(`${solved ? 'Solved' : 'Finished'} in ${IncidentDebrief.duration(feedback.seconds_active)}.`);
+    const checks = dialog.querySelector('.demo-checks');
+    for (const line of lines) {
+      const item = document.createElement('li');
+      item.textContent = line;
+      checks.append(item);
+    }
+    const route = dialog.querySelector('.solo-route ol');
+    for (const step of feedback.reference_steps || []) {
+      const item = document.createElement('li');
+      item.textContent = step;
+      route.append(item);
+    }
+    dialog.querySelector('.solo-route').hidden = !route.children.length;
+    this.wireFooter(dialog);
+    this.root.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.showModal();
+  }
+
+  static list(items) {
+    return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  }
+
+  static duration(seconds) {
+    const whole = Math.max(0, Math.round(Number(seconds) || 0));
+    return whole >= 60 ? `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, '0')}s` : `${whole}s`;
+  }
+
+  // The dead ends and drift a challenge recorded, one line each. A window that missed the incident comes
+  // with what happened, in clock time.
+  renderDetours(dialog, detourSteps) {
     const detours = dialog.querySelector('.debrief-detours');
     for (const step of detourSteps) {
       const item = document.createElement('li');
@@ -180,10 +250,6 @@ class IncidentDebrief {
       detours.querySelector('ul').append(item);
     }
     detours.hidden = !detourSteps.length;
-    this.wireFooter(dialog);
-    this.root.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove());
-    dialog.showModal();
   }
 
   showDemonstration(summary) {
@@ -276,6 +342,8 @@ IncidentDebrief.styles = `
     .answer-text { display:flex;flex-direction:column;gap:2px;min-width:0; }
     .answer-given, .answer-expected { font-size:15px;color:#3f5060;overflow-wrap:anywhere; }
     .answer-expected { color:#17304a;font-weight:600; }
+    .solo-eyebrow { margin:0 0 4px;color:#148d61;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase; } .solo-unsolved .solo-eyebrow { color:#a32b1c; }
+    .solo-route { margin:14px 0 0;color:#3f5060; } .solo-route summary { cursor:pointer;font-weight:600; } .solo-route ol { margin:8px 0 0;padding-left:22px; }
     .debrief-detours h3 { margin:16px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:#3f5060; }
     .incident-debrief .debrief-detours li { display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px 0;border-top:1px solid #e1e7ec; }
     .debrief-detours li span { color:#3f5060;font-size:15px; }

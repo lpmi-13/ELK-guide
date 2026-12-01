@@ -309,6 +309,29 @@ class KibanaAdapter {
     throw new Error(`Kibana target not found: ${name}`);
   }
 
+  // Resolves once Kibana can answer a click: it has drawn its own page, then the page has gone `quiet`
+  // ms without a stall longer than `stall` ms. Kibana's ~200 start-up scripts run on the page's only
+  // thread as they arrive, and nothing on the page responds while they do (measured 2026-12-01: up to 4 s
+  // at a time on a throttled link, and the learner's "Begin" click did nothing for several seconds).
+  // A tab in the background has its timers slowed to once a second, so it is never counted as quiet:
+  // the wait continues once the learner looks at it. After `timeout` ms it resolves anyway.
+  whenInteractive({quiet = 800, stall = 200, timeout = 45000} = {}) {
+    const started = performance.now();
+    const drawn = () => document.querySelector('#kibana-body, [data-test-subj="kibanaChrome"]');
+    return new Promise(resolve => {
+      let last = performance.now();
+      let quietSince = last;
+      const beat = () => {
+        const now = performance.now();
+        if (now - last > stall || document.hidden || !drawn()) quietSince = now;
+        last = now;
+        if (now - quietSince >= quiet || now - started >= timeout) resolve();
+        else setTimeout(beat, 50);
+      };
+      setTimeout(beat, 50);
+    });
+  }
+
   // Resolve a step's anchor for the opening card, tolerating a target the registry does not hold
   // (some packs point add_filter at the filter bar) or one that never appears — returning null instead
   // of throwing. The anchor is only the control the card keeps clear of while it is read (nothing is

@@ -7,6 +7,7 @@ filter across seeds while the producer and version found in its results vary.
 """
 
 import importlib.util
+from collections import Counter
 import json
 import sys
 import unittest
@@ -100,20 +101,22 @@ class RandomizationTests(unittest.TestCase):
         self.assertEqual(signal["http"]["response"]["status_code"], incident["status"])
         self.assertIsInstance(signal["http"]["response"]["status_code"], int)
         self.assertEqual(manifest["scenario"]["truth"]["answers"]["finding"], incident["finding"])
-        # The demonstrated isolate action (a filter) checks the briefing's first guess, a value of this
-        # run's decisive field: a healthy decoy, not the answer. The answer comes from the same field read
-        # inside the server errors (the `where` step).
+        # The demonstrated isolate action (a filter) checks the most common value of this run's decisive
+        # field first: a healthy decoy, not the answer. The answer comes from the same field read inside the
+        # server errors (the `where` step).
         self.assertIn(incident["signal_field"], targeted)
         self.assertIn(incident["decoy"], targeted)
         self.assertNotEqual(incident["decoy"], incident["finding"])
         where = next(goal for goal in playbook["goals"] if goal["id"] == "where")
         self.assertEqual(where["demonstration"]["evidence_focus"], {"kind": "top_values", "field": incident["signal_field"], "value": incident["finding"]})
 
-    def test_the_first_guess_is_healthy_and_not_where_the_errors_are_at_any_delay(self):
-        """The server-errors pack teaches that a teammate's first guess has to be checked: the briefing
-        names a value of the decisive field, every one of its requests succeeded, and once it is left out
-        every server error shares the answer's value. Nothing depends on how much traffic each value has,
-        so it holds in any window from the recommended start to hours later, background traffic and all."""
+    def test_the_most_common_value_is_healthy_and_not_where_the_errors_are_at_any_delay(self):
+        """The server-errors pack starts from the most common value of the decisive field, the likeliest
+        place for the errors, and teaches that it still has to be checked: every one of its requests
+        succeeded, and once it is left out every server error shares the answer's value. Background traffic
+        favours its endpoint (the pack's noise_lead), so it stays the most common value, by a clear margin,
+        in any window from the recommended start to hours later. That holds for the whole window and for
+        the newest 500 records, which Discover's Top values are counted from."""
         from datetime import datetime, timedelta
         evaluator = sys.modules["engine.evaluator"]
         for seed in range(24):
@@ -124,17 +127,19 @@ class RandomizationTests(unittest.TestCase):
             created = datetime.fromisoformat(manifest["created_at"])
             start = evaluator.recommended_window_start(evaluator.incident_moments(manifest, 10))
             value = lambda document: self.controller._lookup_nested(document, field)
-            session = self.server.create_session({"manifest": manifest}, "guided")
-            briefing = self.server.build_incident_briefing(session)
-            self.assertIn(f"{incident['where']} {incident['decoy']}", " ".join(signal["value"] for signal in briefing["signals"]))
             for hours in (0, 1, 3, 6):
                 window = [document for document in documents if start <= datetime.fromisoformat(document["@timestamp"]) <= created + timedelta(hours=hours)]
                 decoy = [document for document in window if value(document) == incident["decoy"]]
                 errors = [document for document in window if value(document) != incident["decoy"] and document["http"]["response"]["status_code"] >= 500]
+                newest = sorted(window, key=lambda document: document["@timestamp"], reverse=True)[:500]
                 with self.subTest(seed=seed, hours=hours):
                     self.assertTrue(decoy)
                     self.assertEqual({document["http"]["response"]["status_code"] for document in decoy}, {200})
                     self.assertEqual({value(document) for document in errors}, {incident["finding"]})
+                    for sample in (window, newest):
+                        (top, count), (_, runner_up) = Counter(value(document) for document in sample).most_common(2)
+                        self.assertEqual(top, incident["decoy"])
+                        self.assertGreaterEqual(count, 1.5 * runner_up)
 
     def test_change_failures_share_the_drawn_field_and_nothing_else(self):
         """The change pack teaches a general method: keep only the failures, scan every field for one
@@ -549,12 +554,12 @@ class RandomizationTests(unittest.TestCase):
                         self.assertNotIn(str(focus["value"]), survey["demonstration"][phase])
 
     def test_a_named_lead_comes_from_the_briefing(self):
-        """The server-errors and change packs start from a lead the report gives (the on-call engineer's
-        first guess, the service the change went to), not from the busiest value of a field: that ranking
-        moves as traffic keeps arriving. Their first filter names exactly that value, and the briefing the
-        learner reads first names it too."""
-        leads = {"http-error-regression": lambda incident: (incident["signal_field"], incident["decoy"]),
-                 "deployment-version-regression": lambda incident: ("service.name", incident["service"])}
+        """The change pack starts from a lead the report gives (the service the change went to), not from
+        the busiest value of a field. Its first filter names exactly that value, and the briefing the
+        learner reads first shows it: in the lines the briefing dialog displays (summary, impact and the
+        triage request), not only in a signal it keeps to itself. (The server-errors pack starts from the
+        most common value instead; see test_the_most_common_value_is_healthy_and_not_where_the_errors_are_at_any_delay.)"""
+        leads = {"deployment-version-regression": lambda incident: ("service.name", incident["service"])}
         for pack, lead in leads.items():
             for seed in range(12):
                 manifest = self.materialize(pack, seed)
@@ -562,7 +567,8 @@ class RandomizationTests(unittest.TestCase):
                 goals = session["playbook"]["goals"]
                 field, value = lead(manifest["parameters"]["incident"])
                 briefing = self.server.build_incident_briefing(session)
-                shown = " ".join([briefing["summary"], *(signal["value"] for signal in briefing["signals"])])
+                triage = [signal["value"] for signal in briefing["signals"] if signal["label"].lower() == "triage request"]
+                shown = " ".join([briefing["summary"], briefing["impact"], *triage])
                 isolate = goals[1]
                 with self.subTest(pack=pack, seed=seed):
                     self.assertEqual([goal["id"] for goal in goals[:2]], ["scope", "isolate"])
@@ -1015,7 +1021,7 @@ class ChallengeModeTests(unittest.TestCase):
         cls.server = load_module("learning_server_challenge", ROOT / "learning-service/server.py")
         cls.server.LEARNING_DIR = ROOT / "learning"
 
-    def test_the_answer_form_is_open_from_the_start_and_progress_stays_private(self):
+    def test_the_solo_card_is_open_from_the_start_and_progress_stays_private(self):
         from unittest import mock
         for pack in LOG_HUNT_PACKS:
             manifest = self.controller.materialize(json.loads((ROOT / "learning/scenarios" / pack / "scenario.json").read_text()), 5, run_id="run-000000000005")
@@ -1023,7 +1029,8 @@ class ChallengeModeTests(unittest.TestCase):
             session["run_ready"] = True
             command = self.server.next_command(session)
             with self.subTest(pack=pack):
-                self.assertIn(command["type"], {"request_answer", "request_diagnosis"})
+                # No answer form: the run finishes by itself (test_solo_challenge).
+                self.assertEqual(command["type"], "investigate")
                 self.assertFalse(session["completed_goals"])
                 self.assertFalse(session["policy"]["allow_hints"])
                 scope = session["playbook"]["goals"][0]

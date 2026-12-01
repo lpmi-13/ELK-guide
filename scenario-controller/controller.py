@@ -1100,6 +1100,10 @@ def _background_requests(manifest):
     distractors = [_substitute(item, manifest) for item in profile.get("distractors", [])]
     excluded_services = set(_substitute(profile.get("noise_exclude_services", []), manifest))
     noise_endpoints = [endpoint for endpoint in _NOISE_ENDPOINTS if endpoint["service"] not in excluded_services] or _NOISE_ENDPOINTS
+    # ``noise_lead`` ({service, method, path, share}) sends that share of the background to one endpoint,
+    # so it stays the most common value of its fields however far the window reaches. A step that starts
+    # from the most common value (the server-errors pack) then points at the same value hours later.
+    lead = _substitute(profile["noise_lead"], manifest) if profile.get("noise_lead") else None
     generator = random.Random(f"{manifest['seed']}:background")
     # Seconds before the anchor: the hours before the pack's hour, then on from its newest request.
     before = [oldest + interval * (step + 0.5) for step in range(int(BACKGROUND_SECONDS / interval))]
@@ -1109,7 +1113,7 @@ def _background_requests(manifest):
         timestamp = anchor - timedelta(seconds=offset + generator.uniform(-interval / 3, interval / 3))
         trace_id = hashlib.md5(f"{manifest['run_id']}:background:{sequence}".encode()).hexdigest()
         event = _event_template(manifest, timestamp, trace_id, sequence)
-        endpoint = generator.choice(noise_endpoints)
+        endpoint = lead if lead and generator.random() < float(lead.get("share", 0)) else generator.choice(noise_endpoints)
         event = _deep_merge(event, {"service": {"name": endpoint["service"]}, "http": {"request": {"method": endpoint["method"]}}, "url": {"path": endpoint["path"]}, "message": generator.choice(["request completed", "cache refreshed", "token accepted", "background reconciliation completed"])})
         event = _cycled(event, noise_cycles, sequence)
         if distractors and sequence % 5 == 0:

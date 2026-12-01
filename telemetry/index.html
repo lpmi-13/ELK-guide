@@ -712,6 +712,46 @@
     } catch (_error) { /* fall back to the loading placeholder */ }
     loadCatalog().catch(error => { catalogMessage(error.message); });
     connectTelemetry();
+
+    // Kibana's scripts, styles and fonts are ~7 MB even compressed, and a remote learner would otherwise
+    // download all of it after pressing Start. While they choose a scenario, fetch those files into the
+    // browser's cache without running anything (Kibana marks them immutable, so the investigation tab then
+    // reads them from the cache). The list is the one Kibana's own /bootstrap.js loads (read live, so it
+    // follows Kibana's build) plus the files Discover loads after it (kibana-gateway/kibana-prefetch.json,
+    // recorded for this Kibana version). A few at a time and at low priority, so the launcher stays quick.
+    async function warmKibanaCache() {
+      if (navigator.connection?.saveData) return;
+      try {
+        const [bootstrap, recorded] = await Promise.all([
+          fetch(`${kibanaUrl}/bootstrap.js`).then(response => response.ok ? response.text() : ''),
+          fetch(`${kibanaUrl}/incident-coach/kibana-prefetch.json`).then(response => response.ok ? response.json() : null).catch(() => null),
+        ]);
+        const build = bootstrap.match(/\/([0-9a-f]{8,})\/bundles\//)?.[1];
+        if (!build) return;
+        // The script lists each plugin's folder as well as its files; only the files are loaded.
+        const listed = (bootstrap.match(new RegExp(`/${build}/[^'"\\s]+`, 'g')) || []).filter(path => /\.\w+$/.test(path));
+        const paths = [...new Set([...listed, ...(recorded?.assets || []).map(path => `/${build}/${path}`)])];
+        // Same origin (the remote lab): read each body, so a slot frees only once its file is cached.
+        // From another port (local) the files can't be read, only cached.
+        const sameOrigin = new URL(kibanaUrl, location.href).origin === location.origin;
+        let next = 0;
+        const worker = async () => {
+          while (next < paths.length) {
+            const url = `${kibanaUrl}${paths[next++]}`;
+            try {
+              const response = await fetch(url, {mode: sameOrigin ? 'same-origin' : 'no-cors', credentials: 'include', priority: 'low'});
+              if (sameOrigin) await response.arrayBuffer();
+            } catch (_error) { /* the investigation tab loads it itself */ }
+          }
+        };
+        await Promise.all(Array.from({length: 6}, worker));
+        document.documentElement.dataset.kibanaWarm = String(paths.length);
+      } catch (error) {
+        console.warn(`Kibana's files were not preloaded: ${error.message}`);
+      }
+    }
+    if ('requestIdleCallback' in window) requestIdleCallback(() => warmKibanaCache(), {timeout: 1500});
+    else setTimeout(warmKibanaCache, 500);
   </script>
 </body>
 </html>

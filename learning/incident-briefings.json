@@ -59,7 +59,7 @@
       "impact": "Some customer API calls are failing. Releases are paused until the on-call engineer finds where the errors are and a typical error.",
       "signals": [
         {"label": "Rule", "value": "More than 5% of responses were 5xx errors in 3 checks in a row"},
-        {"label": "On-call notes", "value": "A production rollout finished recently. The on-call engineer's first guess is the ${param.incident.where} ${param.incident.decoy}"},
+        {"label": "On-call notes", "value": "A production rollout finished recently"},
         {"label": "Triage request", "value": "Find ${param.incident.ask}, and the error behind it"}
       ]
     },

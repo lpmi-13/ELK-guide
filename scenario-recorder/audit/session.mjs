@@ -307,9 +307,9 @@ export class LearnerTab {
 
   coach(selector) { return this.page.locator(`#adaptive-incident-coach ${selector}`); }
 
-  async click(selector, label) {
+  async click(selector, label, timeout = 10000) {
     const target = this.coach(selector);
-    await target.click({timeout: 10000});
+    await target.click({timeout});
     await this.record.event({kind: 'audit_click', control: label || selector});
   }
 
@@ -331,7 +331,8 @@ export class LearnerTab {
     }
     this.checkWording('incident briefing', state.briefing);
     await this.record.screenshot(this.page, 'briefing');
-    await this.click('.briefing-begin', 'Begin');
+    // The button stays disabled ("Opening Kibana…") until Kibana can answer a click.
+    await this.click('.briefing-begin', 'Begin', 90000);
     return state;
   }
 

@@ -16,7 +16,7 @@
 // on failure dom.html, coach.html and trace.zip (open with `npx playwright show-trace`).
 import {mkdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {INSTRUMENT, Record, api, config, deleteRun, manifest, playwright, runState, sleep} from './audit/harness.mjs';
+import {INSTRUMENT, Record, api, config, deleteRun, manifest, playwright, runState, sleep, soloTarget} from './audit/harness.mjs';
 import {LearnerTab} from './audit/session.mjs';
 import {guidedDiagnosticsCase, recoveryCase, replayCase} from './audit/cases.mjs';
 
@@ -107,9 +107,10 @@ async function guide(tab, deadline) {
 
 // A challenge reveals nothing of the reference route and gives no live verdict. The audit acts as a
 // learner who searches once and then answers without knowing the answer (never the reference answer).
+// Solo practice (a Discover challenge) has no answer form: see solveSolo.
 async function challenge(tab, deadline) {
   await tab.beginBriefing();
-  const opening = await tab.waitFor(state => state.panelVisible && state.diagnosisForm, {label: 'the challenge answer form'});
+  const opening = await tab.waitFor(state => state.panelVisible && (state.diagnosisForm || state.soloNote), {label: 'the challenge card'});
   const record = tab.record;
   if (opening.objective !== 'Your investigation') record.fail('challenge_reveals_route', `the challenge heading names a step: ${opening.objective}`);
   if (opening.spotlight || opening.rings.length) record.fail('challenge_reveals_route', 'the challenge highlights a control or evidence');
@@ -128,12 +129,73 @@ async function challenge(tab, deadline) {
     const after = await tab.waitFor(state => state.stage?.includes('success') || state.stage?.includes('recovery'), {timeout: 4000, label: 'no verdict'}).catch(() => null);
     if (after) record.fail('challenge_live_feedback', `the challenge showed a live verdict card: ${after.eyebrow}`);
   }
+  if (opening.soloNote) return solveSolo(tab, opening, deadline);
   // A number box takes only digits, so the uninformed answer there is a count no incident has.
   for (const field of await tab.page.locator('#adaptive-incident-coach #diagnosis input, #adaptive-incident-coach #diagnosis textarea').all()) {
     await field.fill(await field.getAttribute('type') === 'number' ? '0' : 'unknown');
   }
   await tab.click('#diagnosis button[type="submit"]', 'Submit answer');
   return tab.waitFor(state => state.debrief, {timeout: Math.max(5000, deadline - Date.now()), label: 'the challenge debrief'});
+}
+
+// The search a learner would type for the evidence: the reference search's query and pills, as KQL.
+function evidenceKql(search) {
+  const quote = value => typeof value === 'number' ? String(value) : `"${String(value).replace(/["\\]/g, '\\$&')}"`;
+  const parts = search.query ? [`(${search.query})`] : [];
+  for (const pill of search.filters || []) {
+    const field = String(pill.field).replace(/\.keyword$/, '');
+    const clause = pill.type === 'exists' || pill.value === 'exists' ? `${field}: *`
+      : Array.isArray(pill.value) ? `${field}: (${pill.value.map(quote).join(' or ')})` : `${field}: ${quote(pill.value)}`;
+    parts.push(pill.negate ? `not ${clause}` : clause);
+  }
+  return parts.join(' and ');
+}
+
+// Solo practice: one card (how it ends), Incident info, I finished and Stop. The audit acts as a learner
+// who has solved it: a window from before the incident to now, a search that keeps only its evidence, then
+// one event open with the evidence field pinned, and I finished. Nothing may end the run before that press.
+async function solveSolo(tab, opening, deadline) {
+  const {record, page} = tab;
+  if (opening.diagnosisForm) record.fail('solo_answer_form', 'solo practice shows an answer form');
+  if (!/scenario list/i.test(opening.stopTitle)) record.fail('solo_stop', `Stop doesn't say it returns to the scenario list: ${opening.stopTitle}`);
+  if (!opening.buttons.finish) record.fail('solo_no_finish', 'solo practice has no I finished button');
+  if (!/“I finished”/.test(opening.soloNote)) record.fail('solo_no_finish', `the solo card doesn't tell the learner to press I finished: ${opening.soloNote}`);
+  const target = await soloTarget(tab.run.runId);
+  if (!target.supported) record.fail('solo_unsupported', 'the service opened solo practice on a pack it cannot finish');
+  const pad = number => String(number).padStart(2, '0');
+  const start = new Date(new Date(target.period[0]).getTime() - 5 * 60000);
+  const typed = `${start.toLocaleString('en-US', {month: 'short'})} ${start.getDate()} ${pad(start.getHours())}:${pad(start.getMinutes())} to now`;
+  await page.locator("[data-test-subj='dateRangePickerControlButton']").click();
+  const dates = page.locator("[data-test-subj='dateRangePickerInput']");
+  await dates.fill(typed);
+  await dates.press('Enter');
+  await sleep(1500);
+  const bar = page.locator("[data-test-subj='queryInput']");
+  await bar.click();
+  await bar.fill(evidenceKql(target.search));
+  await bar.press('Enter');
+  await sleep(3000);
+  if ((await tab.poll()).debrief) record.fail('solo_finished_early', 'solo practice finished before any evidence was pinned');
+  await record.screenshot(page, 'solo-search');
+  // Open the first event the coach card isn't covering (it moves off the date picker and stays there).
+  const toggles = page.locator("[data-test-subj='docTableExpandToggleColumn']");
+  let opened = false;
+  for (let row = 0; row < Math.min(10, await toggles.count()) && !opened; row += 1) {
+    opened = await toggles.nth(row).click({timeout: 1500}).then(() => true, () => false);
+  }
+  if (!opened) throw new Error('every event on screen was under the coach card');
+  const viewer = page.locator("[data-test-subj='docViewerFlyout']");
+  await viewer.waitFor({timeout: 15000});
+  const field = target.fields[0];
+  const filter = viewer.locator("input[type='search'], input[placeholder*='Search field' i]").first();
+  if (await filter.isVisible().catch(() => false)) await filter.fill(field);
+  const pin = viewer.locator(`[data-test-subj='unifiedDocViewer_pinControlButton_${field}']`).first();
+  await pin.hover({force: true}).catch(() => {});
+  await pin.click({force: true});
+  await sleep(3000);
+  if ((await tab.poll()).debrief) record.fail('solo_finished_early', 'solo practice finished before the learner pressed I finished');
+  await tab.click('#finish', 'I finished');
+  return tab.waitFor(state => state.debrief, {timeout: Math.max(20000, deadline - Date.now()), label: 'the solo debrief'});
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -178,6 +240,11 @@ async function checkCompletion(tab, state) {
     // The summary is a compact recap by design: its "Problem found" is the run's conclusion, which names
     // the finding; the scope is not repeated there.
     for (const field of ['finding', 'conclusion']) expected[field] = feedback.demonstration_summary?.answer?.[field];
+  } else if (mode === 'challenge' && feedback.solo) {
+    // Solo practice is solved or unfinished: its "Problem found" is the run's conclusion.
+    if (!/solo-debrief/.test(state.debrief.className)) record.fail('wrong_debrief', 'solo practice did not end on its debrief');
+    if (!feedback.solved) record.fail('solo_not_solved', `a solved investigation was judged not solved: ${(feedback.missing || []).join(' ')}`);
+    expected.conclusion = feedback.problem;
   } else if (mode === 'challenge') {
     for (const item of feedback.answer_review || []) if (['finding', 'scope'].includes(item.id)) expected[item.id] = item.expected;
   }
