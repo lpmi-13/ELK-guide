@@ -1,3 +1,9 @@
+// The gateway injects this script from the coach's versioned folder (/incident-coach/assets/v-<version>/,
+// which browsers keep for a year; see kibana-gateway/stamp-coach-version.sh). The coach's other files load
+// from the same folder, so they are versioned with it.
+const coachAssetBase = (document.currentScript?.src || '').replace(/src\/kibana-bootstrap\.js(?:[?#].*)?$/, '') || '/incident-coach/assets/';
+/** @type {any} */ (window).__coachAssetBase = coachAssetBase;
+
 // Kibana's versioned favicon URLs can retain an older icon in the browser's
 // favicon cache after the preparation tab navigates here. Give the existing
 // links a distinct lab URL as soon as the head loads, and keep it if Kibana
@@ -288,7 +294,7 @@ if (sessionStorage.getItem(activeSessionKey)) {
   ]) {
     const script = document.createElement('script');
     script.async = false; // keep the plain-script globals in dependency order
-    script.src = `/incident-coach/assets/${path}`;
+    script.src = `${coachAssetBase}${path}`;
     document.head.append(script);
   }
 }

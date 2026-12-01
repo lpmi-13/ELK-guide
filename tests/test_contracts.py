@@ -358,7 +358,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn('XPACK_SECURITY_SHOWINSECURECLUSTERWARNING: "false"', compose)
 
         gateway = (ROOT / "kibana-gateway/nginx.conf").read_text(encoding="utf-8")
-        self.assertIn('<script src="/incident-coach/assets/src/kibana-bootstrap.js"></script>', gateway)
+        self.assertIn('<script src="/incident-coach/assets/v-__COACH_VERSION__/src/kibana-bootstrap.js"></script>', gateway)
 
         bootstrap = (ROOT / "kibana-coach/src/kibana-bootstrap.js").read_text(encoding="utf-8")
         recorder = (ROOT / "scenario-recorder/recorder.mjs").read_text(encoding="utf-8")

@@ -58,7 +58,12 @@ export class LearnerTab {
     await launcher.locator('#mode-trigger').click();
     await launcher.locator(`#mode-option-${mode}`).click();
     await launcher.locator('#scenario-key').fill(key);
-    const created = launcher.waitForResponse(response => response.url().endsWith('/api/runs') && response.request().method() === 'POST', {timeout: 60000});
+    // Start's own request: choosing a card and key also POSTs /api/runs (to prepare that run ahead of
+    // Start), and that reply can arrive after this wait begins.
+    const created = launcher.waitForResponse(response => {
+      if (!response.url().endsWith('/api/runs') || response.request().method() !== 'POST') return false;
+      try { return response.request().postDataJSON()?.prepare !== true; } catch (_error) { return true; }
+    }, {timeout: 60000});
     const [prep] = await Promise.all([this.context.waitForEvent('page', {timeout: 30000}), launcher.locator('#start').click()]);
     const response = await created;
     const body = await response.json();

@@ -1,0 +1,81 @@
+# Kibana settings for the lab, mounted over the image's own kibana.yml (whose defaults are the first
+# block). Settings that the image maps from environment variables stay in docker-compose.yml.
+server.host: "0.0.0.0"
+server.shutdownTimeout: "5s"
+elasticsearch.hosts: [ "http://elasticsearch:9200" ]
+monitoring.ui.container.elasticsearch.enabled: true
+
+# Features the lab never uses, switched off so every Kibana page loads and starts less code (measured
+# 2026-12-01). The lab uses Discover, Lens and Dashboards, APM, Infrastructure, Alerts and Spaces:
+# nothing here is one of those or something they require. Kibana also switches off every plugin that
+# requires one of these (it logs each one at start), so a line can take several plugins with it.
+# Only plugins whose settings accept `enabled` are listed; Kibana refuses to start on any other.
+# Keep these on when adding a scenario that needs one.
+
+# Security: Cases (takes Security Solution, Timelines, Session View and Cloud Defend with it), Osquery
+# and cloud posture.
+xpack.cases.enabled: false
+xpack.securitySolutionEss.enabled: false
+xpack.cloudSecurityPosture.enabled: false
+xpack.osquery.enabled: false
+
+# AI assistants and agents (the header's AI Agent button), and workflows. Pages that stay on still read
+# two of these plugins' settings and throw when they aren't there (Security on every page, Alerts and APM
+# the chat setting), so each is given its default.
+uiSettings.overrides:
+  "agentBuilder:uiamOAuthClientManagement": false
+  "aiAssistant:preferredChatExperience": "classic"
+aiAssistantManagementSelection.enabled: false
+xpack.observabilityAIAssistant.enabled: false
+xpack.observabilityAIAssistantApp.enabled: false
+xpack.searchAssistant.enabled: false
+xpack.searchInferenceEndpoints.enabled: false
+xpack.discoveries.enabled: false
+xpack.automatic_import.enabled: false
+workflowsExecutionEngine.enabled: false
+workflowsManagement.enabled: false
+xpack.alerting_v2.enabled: false
+
+# The Search solution.
+xpack.search.enabled: false
+xpack.searchHomepage.enabled: false
+xpack.searchGettingStarted.enabled: false
+xpack.searchNotebooks.enabled: false
+xpack.searchPlayground.enabled: false
+xpack.searchQueryRules.enabled: false
+xpack.searchSynonyms.enabled: false
+xpack.contentConnectors.enabled: false
+
+# Observability apps the scenarios don't open. SLOs, Synthetics and Uptime stay on: Observability's
+# alert lists ask for their rule types, and without them every alert search fails (the Alerts table never
+# loads and APM's service list can't count alerts; "Rule type slo.rules.burnRate is not registered").
+xpack.ux.enabled: false
+xpack.observabilityLogsExplorer.enabled: false
+xpack.streamsApp.enabled: false
+
+# Stack Management and developer apps.
+xpack.reindex_service.enabled: false
+xpack.watcher.enabled: false
+xpack.canvas.enabled: false
+xpack.screenshotting.enabled: false
+xpack.maintenanceWindows.enabled: false
+inspect_component.enabled: false
+
+# Legacy visualizations (every lab dashboard is built with Lens).
+vis_type_gauge.enabled: false
+vis_type_heatmap.enabled: false
+vis_type_metric.enabled: false
+vis_type_pie.enabled: false
+vis_type_table.enabled: false
+vis_type_tagcloud.enabled: false
+vis_type_timelion.enabled: false
+vis_type_vega.enabled: false
+vis_type_vislib.enabled: false
+vis_type_xy.enabled: false
+
+# Prompts, news and cloud services: the in-product surveys, the newsfeed, telemetry.
+xpack.intercepts.enabled: false
+xpack.product_intercept.enabled: false
+newsfeed.enabled: false
+telemetry.enabled: false
+xpack.cloud_connect.enabled: false

@@ -214,7 +214,7 @@ class KibanaAdapter {
   async initialize() {
     const registryUrl = globalThis.chrome?.runtime?.getURL
       ? chrome.runtime.getURL('selectors/kibana-9.5.json')
-      : '/incident-coach/assets/selectors/kibana-9.5.json';
+      : `${globalThis.__coachAssetBase || '/incident-coach/assets/'}selectors/kibana-9.5.json`;
     this.registry = await fetch(registryUrl).then(response => response.json());
   }
 

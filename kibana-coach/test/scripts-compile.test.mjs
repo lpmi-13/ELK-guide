@@ -9,7 +9,7 @@ import vm from 'node:vm';
 const source = new URL('../src/', import.meta.url);
 const gateway = fs.readFileSync(new URL('../../kibana-gateway/nginx.conf', import.meta.url), 'utf8');
 const bootstrap = fs.readFileSync(new URL('../src/kibana-bootstrap.js', import.meta.url), 'utf8');
-const gatewayScripts = [...gateway.matchAll(/\/incident-coach\/assets\/(src\/[\w/.-]+\.js)/g)].map(match => match[1]);
+const gatewayScripts = [...gateway.matchAll(/\/incident-coach\/assets\/(?:v-__COACH_VERSION__\/)?(src\/[\w/.-]+\.js)/g)].map(match => match[1]);
 const sessionScripts = [...bootstrap.matchAll(/'(src\/[\w/.-]+\.js)'/g)].map(match => match[1]);
 const injected = [...gatewayScripts, ...sessionScripts];
 

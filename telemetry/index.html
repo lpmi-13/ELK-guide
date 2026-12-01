@@ -157,6 +157,8 @@
     let sessionConnection = null;
     let socket;
     let coachRuntimeReady = false;
+    // The coach's versioned folder (runtime.json's "assets"), for warmKibanaCache.
+    let coachAssets = '';
     let coachRuntimeResolved = false;
     let catalogEntries = [];
     let selectedScenario = '';
@@ -466,6 +468,7 @@
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const runtime = await response.json();
         coachRuntimeReady = runtime.delivery === 'built-in';
+        if (typeof runtime.assets === 'string' && /^\/incident-coach\/assets\/v-[0-9a-f]+\/$/.test(runtime.assets)) coachAssets = runtime.assets;
         if (!coachRuntimeReady) throw new Error('unexpected runtime');
         // Nothing on the page says so (it was clutter); the state is kept on the root element for tests.
         document.documentElement.dataset.coachRuntime = 'ready';
@@ -698,7 +701,7 @@
       schedulePrepare(900);
     });
     scenarioKey.value = generateScenarioKey();
-    detectCoachRuntime();
+    const coachRuntimeDetected = detectCoachRuntime();
     // Paint the last-known catalog synchronously so a reload shows the cards at
     // once, keeping the layout stable while the fresh copy loads in the background.
     try {
@@ -730,7 +733,15 @@
         if (!build) return;
         // The script lists each plugin's folder as well as its files; only the files are loaded.
         const listed = (bootstrap.match(new RegExp(`/${build}/[^'"\\s]+`, 'g')) || []).filter(path => /\.\w+$/.test(path));
-        const paths = [...new Set([...listed, ...(recorded?.assets || []).map(path => `/${build}/${path}`)])];
+        // The coach's own files go first (the first Kibana page waits on them): its loader lists the others.
+        let coach = [];
+        await coachRuntimeDetected;
+        if (coachAssets) {
+          const loader = await fetch(`${kibanaUrl}${coachAssets}src/kibana-bootstrap.js`).then(response => response.ok ? response.text() : '').catch(() => '');
+          coach = [`${coachAssets}src/kibana-bootstrap.js`, `${coachAssets}selectors/kibana-9.5.json`,
+            ...(loader.match(/'src\/[\w/.-]+\.js'/g) || []).map(path => `${coachAssets}${path.slice(1, -1)}`)];
+        }
+        const paths = [...new Set([...coach, ...listed, ...(recorded?.assets || []).map(path => `/${build}/${path}`)])];
         // Same origin (the remote lab): read each body, so a slot frees only once its file is cached.
         // From another port (local) the files can't be read, only cached.
         const sameOrigin = new URL(kibanaUrl, location.href).origin === location.origin;

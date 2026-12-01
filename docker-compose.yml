@@ -67,6 +67,9 @@ services:
       XPACK_SECURITY_SHOWINSECURECLUSTERWARNING: "false"
       XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: incident-lab-only-encryption-key-9-5-2
       TELEMETRY_ENABLED: "false"
+    volumes:
+      # Switches off the Kibana features the lab never uses (see the file).
+      - ./kibana/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
     depends_on:
       elasticsearch:
         condition: service_healthy

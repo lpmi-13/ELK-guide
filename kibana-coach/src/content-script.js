@@ -865,7 +865,12 @@ function startIncidentCoach() {
     });
   }
 
+  // The service sends the last step again on a resume or a reconnect, sometimes before the first one has
+  // finished (after a pivot to another page): the summary opens once per page.
+  let demonstrationFinishing = false;
   async function finishDemonstration(command) {
+    if (debriefShown || demonstrationFinishing) return;
+    demonstrationFinishing = true;
     const summary = command.value;
     settleLeftPopovers();
     try {
@@ -879,6 +884,7 @@ function startIncidentCoach() {
       coach.debrief.showDemonstration(summary);
       watchExploration();
     } catch (error) {
+      demonstrationFinishing = false;
       coach.toast(error.message, true);
     }
   }
