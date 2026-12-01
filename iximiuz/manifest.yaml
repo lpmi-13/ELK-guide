@@ -2,7 +2,7 @@ kind: playground
 name: elk-guide-83d77dbc
 base: docker
 title: ELK Guide
-description: Investigate realistic incidents in Kibana with demonstration, guided practice, and challenge modes.
+description: Investigate realistic incidents in Kibana with a demonstration and guided practice.
 categories:
     - linux
 markdown: |-

@@ -1021,7 +1021,7 @@ class ChallengeModeTests(unittest.TestCase):
         cls.server = load_module("learning_server_challenge", ROOT / "learning-service/server.py")
         cls.server.LEARNING_DIR = ROOT / "learning"
 
-    def test_the_solo_card_is_open_from_the_start_and_progress_stays_private(self):
+    def test_the_answer_form_is_open_from_the_start_and_progress_stays_private(self):
         from unittest import mock
         for pack in LOG_HUNT_PACKS:
             manifest = self.controller.materialize(json.loads((ROOT / "learning/scenarios" / pack / "scenario.json").read_text()), 5, run_id="run-000000000005")
@@ -1029,8 +1029,7 @@ class ChallengeModeTests(unittest.TestCase):
             session["run_ready"] = True
             command = self.server.next_command(session)
             with self.subTest(pack=pack):
-                # No answer form: the run finishes by itself (test_solo_challenge).
-                self.assertEqual(command["type"], "investigate")
+                self.assertIn(command["type"], {"request_answer", "request_diagnosis"})
                 self.assertFalse(session["completed_goals"])
                 self.assertFalse(session["policy"]["allow_hints"])
                 scope = session["playbook"]["goals"][0]

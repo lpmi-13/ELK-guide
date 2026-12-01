@@ -176,7 +176,7 @@ class ContractTests(unittest.TestCase):
         self.assertLess(heartbeat, idle_timeout * 1000 / 2)
         self.assertIn("clearInterval(this.heartbeat);", client)
         self.assertIn("currentCommand?.command_id === command.command_id) return;\n      // A reconnect", content)
-        self.assertIn("if (['request_answer', 'request_diagnosis', 'investigate'].includes(command.type) && command.mode !== 'demonstration' &&", content)
+        self.assertIn("if (['request_answer', 'request_diagnosis'].includes(command.type) && command.mode !== 'demonstration' &&", content)
 
     def test_expand_document_is_reported_only_once_the_document_is_open(self):
         discover = (ROOT / "kibana-coach/src/adapters/discover.js").read_text(encoding="utf-8")
@@ -405,10 +405,12 @@ class ContractTests(unittest.TestCase):
         launcher = (ROOT / "telemetry/index.html").read_text(encoding="utf-8")
         demonstration = '<option value="demonstration" selected>Demonstration</option>'
         guided = '<option value="guided">Guided practice</option>'
-        challenge = '<option value="challenge">Challenge</option>'
 
         self.assertLess(launcher.index(demonstration), launcher.index(guided))
-        self.assertLess(launcher.index(guided), launcher.index(challenge))
+        # Solo practice (the launcher's Challenge) is gone: Kibana Quest takes its place, so the launcher
+        # offers demonstration and guided practice for every scenario it lists.
+        self.assertNotIn('<option value="challenge"', launcher)
+        self.assertEqual(launcher.count("<option value="), 2)
         self.assertNotIn('<dialog id="instructions"', launcher)
         self.assertNotIn("instructions.showModal()", launcher)
         manifest = (ROOT / "iximiuz/manifest.yaml").read_text(encoding="utf-8")

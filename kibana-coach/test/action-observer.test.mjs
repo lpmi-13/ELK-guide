@@ -1,6 +1,6 @@
 // DOM-fixture tests for the runtime observer's filter / column / auto-refresh capture.
 // The learner performs an action in real Kibana and the coach observes it, so this parsing
-// is the critical path for Guided and Solo. Run with: node --test kibana-coach/test
+// is the critical path for Guided and Challenge. Run with: node --test kibana-coach/test
 //
 // These fixtures encode Kibana's documented filter-pill shape; they guard the parsing logic,
 // not the live selectors, which still need confirmation against a running Kibana 9.5.2

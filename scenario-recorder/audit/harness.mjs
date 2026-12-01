@@ -4,7 +4,7 @@
 // failure). Nothing here drives the coach: it never calls the adapter, never sends on the learning
 // socket and never submits the reference answer. The audit acts only as a learner would — clicking
 // the coach's own buttons and, in the recovery and challenge cases, Kibana's controls.
-import {execFile, execFileSync} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {mkdir, writeFile, appendFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -52,18 +52,6 @@ export async function runState(runId) {
 export async function manifest(runId) {
   const {stdout} = await run('docker', ['compose', 'exec', '-T', 'scenario-controller', 'cat', `/tmp/scenario-manifests/${runId}.json`], {cwd: config.repo, maxBuffer: 16 * 1024 * 1024});
   return JSON.parse(stdout);
-}
-
-// What solo practice must reach in this run (the learning service's solo_target, worked out from the run's
-// manifest by the service's own code), so the audit can act as a learner who has solved it. It is read
-// from the containers like the manifest, and never sent to the page.
-export async function soloTarget(runId) {
-  const script = "import json, sys; sys.path.insert(0, '/app'); import server; "
-    + "session = server.create_session({'manifest': json.load(sys.stdin)}, 'challenge'); "
-    + "print(json.dumps({'supported': server.solo_supported(session), 'period': server.solo_period(session, server.solo_target(session)['search']), **server.solo_target(session)}))";
-  const output = execFileSync('docker', ['compose', 'exec', '-T', 'learning-service', 'python3', '-c', script],
-    {cwd: config.repo, input: JSON.stringify(await manifest(runId)), maxBuffer: 16 * 1024 * 1024});
-  return JSON.parse(String(output).trim().split('\n').pop());
 }
 
 export async function deleteRun(runId) {
@@ -178,7 +166,7 @@ export const READ_COACH = () => {
   const panel = query('aside.panel');
   const stage = query('#stage');
   const buttons = {};
-  for (const id of ['pause', 'advance', 'incident-info', 'finish', 'hint', 'demonstrate', 'review-feedback', 'stop']) {
+  for (const id of ['pause', 'advance', 'incident-info', 'hint', 'demonstrate', 'review-feedback', 'stop']) {
     const button = query(`#${id}`);
     buttons[id] = button && !button.hidden ? {text: button.textContent.trim(), disabled: button.disabled} : null;
   }
@@ -204,8 +192,6 @@ export const READ_COACH = () => {
     briefing: briefing?.open ? briefing.innerText.slice(0, 3000) : null,
     debrief: debrief?.open ? {className: debrief.className, text: debrief.innerText.slice(0, 6000)} : null,
     diagnosisForm: Boolean(query('#diagnosis') && !query('#diagnosis').hidden),
-    soloNote: query('#solo-note') && !query('#solo-note').hidden ? query('#solo-note').textContent : '',
-    stopTitle: query('#stop')?.title || '',
     cursor: shown(cursor) && getComputedStyle(cursor).opacity !== '0' ? box(cursor) : null,
     spotlight: spotlight?.style.display === 'block' ? box(spotlight) : null,
     rings: [...root.querySelectorAll('.incident-evidence-highlight')].filter(ring => !ring.hidden).map(box).filter(Boolean),

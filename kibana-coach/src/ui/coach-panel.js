@@ -5,10 +5,9 @@ class IncidentCoachPanel {
     this.root.innerHTML = `<style>${IncidentCoachPanel.styles}</style>
       <aside class="panel" aria-label="Incident coach" hidden>
         <header title="Drag to move the coach"><span class="live-dot"></span><strong>Incident coach</strong><button id="stop" title="Stop automation">Stop</button><button id="fold" type="button" hidden aria-label="Collapse coach" title="Collapse coach">${IncidentCoachPanel.foldIcons.collapse}</button></header>
-        <div class="actions"><button id="pause">Pause</button><button id="advance" title="Complete this step now and continue">Advance</button><button id="incident-info" title="Review the initial incident briefing">Incident info</button><button id="finish" type="button" hidden title="End this investigation and see how it went">I finished</button><button id="hint">Hint</button><button id="demonstrate">Show me</button><button id="review-feedback" hidden>Review feedback</button></div>
+        <div class="actions"><button id="pause">Pause</button><button id="advance" title="Complete this step now and continue">Advance</button><button id="incident-info" title="Review the initial incident briefing">Incident info</button><button id="hint">Hint</button><button id="demonstrate">Show me</button><button id="review-feedback" hidden>Review feedback</button></div>
         <div class="progress" aria-hidden="true"><span></span></div>
         <div class="step-line"><h2 id="objective"></h2><p id="mode"></p></div>
-        <p id="solo-note" hidden></p>
         <section id="stage" aria-live="polite">
           <p id="phase-eyebrow" class="eyebrow"></p>
           <p id="phase-headline"></p>
@@ -163,8 +162,7 @@ class IncidentCoachPanel {
     this.root.querySelector('#incident-info').onclick = () => {
       if (this.currentBriefing) this.briefing.show(this.currentBriefing, {review: true});
     };
-    this.root.querySelector('#stop').onclick = () => this.pressStop();
-    this.root.querySelector('#finish').onclick = () => { if (!this.root.querySelector('#finish').disabled) this.onFinish?.(); };
+    this.root.querySelector('#stop').onclick = () => this.onStop?.();
     this.root.querySelector('#fold').onclick = () => this.setCollapsed(!this.collapsed);
     // The placement observers can be off by the time the investigation is finished, so a docked card
     // keeps its corner on its own when the window is resized.
@@ -270,15 +268,6 @@ class IncidentCoachPanel {
     // A challenge names no steps and shows no progress: the route is the learner's to find, and the
     // debrief scores it afterwards.
     const challenge = command.mode === 'challenge';
-    // Solo practice (a Discover challenge) has no answer form: the card says how it ends, and Stop goes
-    // back to the scenario list.
-    const solo = command.type === 'investigate';
-    this.root.querySelector('#solo-note').hidden = !solo;
-    this.root.querySelector('#solo-note').textContent = solo ? IncidentCoachPanel.soloNote : '';
-    // Always there in solo practice: the learner says when they are done.
-    this.root.querySelector('#finish').hidden = !solo;
-    this.setFinishing(false);
-    this.disarmStop(solo);
     this.root.querySelector('#mode').textContent = challenge ? 'challenge' : `${command.mode} · step ${command.step_index + 1} of ${command.step_count}`;
     this.root.querySelector('#objective').textContent = challenge ? 'Your investigation' : command.step_title || command.step_id.replaceAll('-', ' ');
     this.root.querySelector('.progress').hidden = challenge;
@@ -482,14 +471,7 @@ class IncidentCoachPanel {
 
   // The session has its feedback (any mode). The panel stays with Review feedback, so a debrief that was
   // closed can be opened again.
-  // "I finished" while the service judges the investigation: pressed once, it waits.
-  setFinishing(busy) {
-    const finish = this.root.querySelector('#finish');
-    finish.disabled = busy;
-    finish.textContent = busy ? 'Checking…' : 'I finished';
-  }
-
-  showCompletion(mode = 'guided', {solved = null} = {}) {
+  showCompletion(mode = 'guided') {
     clearTimeout(this.celebrateTimer);
     this.celebrating = false;
     this.advanceRequested = false;
@@ -509,10 +491,6 @@ class IncidentCoachPanel {
     this.root.querySelector('#review-feedback').hidden = false;
     this.root.querySelector('#incident-info').hidden = !this.currentBriefing;
     this.root.querySelector('#diagnosis').hidden = true;
-    this.root.querySelector('#solo-note').hidden = true;
-    this.root.querySelector('#finish').hidden = true;
-    const solo = this.currentCommand?.type === 'investigate';
-    this.disarmStop(false);
     this.root.querySelector('#stage').classList.remove('success', 'celebrate-in', 'recovery', 'checkin');
     this.root.querySelector('#stage').hidden = false;
     // Two ways on: stay and explore the investigation's data, or close it and go back to the launcher
@@ -527,42 +505,13 @@ class IncidentCoachPanel {
       eyebrow: 'Finished',
       headline: {
         guided: 'Your guided investigation is complete.',
-        challenge: !solo ? 'Your answer is in.' : solved === true ? 'Solved. The evidence is in view.' : solved === false ? 'Not solved this time. The debrief shows what was missing.' : 'Your investigation is in.',
+        challenge: 'Your answer is in.',
         demonstration: 'The demonstration is complete.',
       }[mode] || 'Complete.',
       detail: this.completionDetail(),
       choices: canReturn ? [this.returnChoice()] : [],
     });
     requestAnimationFrame(() => this.placeAwayFrom(null));
-  }
-
-  // Stop, as each mode means it. In solo practice it ends the run and goes back to the scenario list, so
-  // the first press only asks: the button reads "Stop and leave?" for a few seconds, and a second press
-  // leaves. Elsewhere it stops the coach at once.
-  pressStop() {
-    const stop = this.root.querySelector('#stop');
-    if (!this.soloStop) {
-      this.onStop?.();
-      return;
-    }
-    if (this.stopArmed) {
-      this.disarmStop(true);
-      this.onStop?.();
-      return;
-    }
-    stop.textContent = 'Stop and leave?';
-    stop.classList.add('armed');
-    this.stopArmed = setTimeout(() => this.disarmStop(true), 4000);
-  }
-
-  disarmStop(solo) {
-    clearTimeout(this.stopArmed);
-    this.stopArmed = null;
-    this.soloStop = solo;
-    const stop = this.root.querySelector('#stop');
-    stop.textContent = 'Stop';
-    stop.classList.remove('armed');
-    stop.title = solo ? 'End this investigation and return to the scenario list' : 'Stop automation';
   }
 
   completionDetail() {
@@ -1777,8 +1726,6 @@ class IncidentCoachPanel {
 
   static returnLabel = 'Close investigation & return to main menu';
 
-  static soloNote = 'Filter Discover to the events that show the problem. Open one of them and pin the field that explains it. When your search shows only those events, with the evidence pinned, press the “I finished” button.';
-
   // Drawn rather than typed, so the fold toggle is a true minus and plus in every font.
   static foldIcons = {
     collapse: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h9"/></svg>',
@@ -1804,7 +1751,7 @@ class IncidentCoachPanel {
     button { border:1px solid #8293a3;border-radius:5px;background:#f5f7f9;padding:6px 9px;cursor:pointer; } button:hover,button:focus-visible { outline:2px solid #006bb4;outline-offset:1px; }
     .panel.collapsed { width:auto;padding:10px 12px 10px 16px; } .panel.collapsed > :not(header) { display:none!important; }
     #fold { display:inline-grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:#536170; } #fold:hover { color:#17212b;background:#eef3f7; } #fold svg { width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round; }
-    #stop { color:#a32b1c;border-color:#d77d72; } #stop.armed { background:#a32b1c;border-color:#a32b1c;color:#fff; } #finish { background:#006bb4;border-color:#006bb4;color:#fff;font-weight:600; } #finish:disabled { opacity:.7;cursor:wait; } #solo-note { margin:10px 0 0;color:#3f5060;font-size:14px;line-height:1.45; } #advance { margin-left:auto;min-width:7.5em; } #advance.primary { background:#006bb4;border-color:#006bb4;color:#fff;font-weight:600;padding:6px 14px; } #advance:disabled { opacity:.7;cursor:wait; } .actions { display:flex; gap:7px; margin-top:12px; } .actions:not(:has(> :not([hidden]))) { display:none; }
+    #stop { color:#a32b1c;border-color:#d77d72; } #advance { margin-left:auto;min-width:7.5em; } #advance.primary { background:#006bb4;border-color:#006bb4;color:#fff;font-weight:600;padding:6px 14px; } #advance:disabled { opacity:.7;cursor:wait; } .actions { display:flex; gap:7px; margin-top:12px; } .actions:not(:has(> :not([hidden]))) { display:none; }
     #hint { display:inline-flex;align-items:center;gap:7px; } #hint:disabled { opacity:.5;cursor:not-allowed;outline:none; }
     .hint-pips { display:inline-flex;gap:3px; } .hint-pips i { display:block;width:7px;height:7px;box-sizing:border-box;border:1.5px solid #0874a8;border-radius:50%; } .hint-pips i.used { background:#0874a8; }
     #hint-card { margin-top:14px;padding:13px 16px 14px;border:1px solid #b8dcea;border-left:4px solid #0874a8;border-radius:9px;background:#f0f8fc;box-shadow:0 4px 14px #0874a812; }

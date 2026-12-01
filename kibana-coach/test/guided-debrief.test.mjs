@@ -101,6 +101,21 @@ test('guided step rows carry an unscored detail line when there is one', () => {
   assert.deepEqual(details.map(detail => detail.hidden), [false, false, true]);
 });
 
+test('a guided debrief ends with the Kibana Quest link once the quest is published, and only then', () => {
+  const linked = renderGuided({total: 80, summary: '', assistance, quest_url: 'https://kibana-quest.example/'}).dialog;
+  assert.equal(linked.parts['.gd-quest'].hidden, false);
+  assert.equal(linked.parts['.gd-quest'].parts.a.href, 'https://kibana-quest.example/');
+  assert.match(linked.innerHTML, /class="gd-quest" hidden>.*Next: work on your own.*target="_blank" rel="noopener"/s);
+  // After the step list and the stats, so it is the last thing in the debrief before its buttons.
+  assert.ok(linked.innerHTML.indexOf('gd-quest') > linked.innerHTML.indexOf('gd-stats'));
+  assert.ok(linked.innerHTML.indexOf('gd-quest') < linked.innerHTML.indexOf('gd-footer'));
+  for (const quest_url of [null, '', 'javascript:alert(1)']) {
+    const dialog = renderGuided({total: 80, summary: '', assistance, quest_url}).dialog;
+    assert.equal(dialog.parts['.gd-quest'].hidden, true, String(quest_url));
+    assert.equal(dialog.parts['.gd-quest'].parts.a?.href, undefined);
+  }
+});
+
 test('a challenge debrief lists its detours, one line each, with any explanation', () => {
   const {dialog, created} = renderGuided({
     total: 72, summary: 'ok', components: {}, assistance: {hints: 0, demonstrated_steps: 0}, reference_route: [],

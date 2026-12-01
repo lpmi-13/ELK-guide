@@ -18,6 +18,10 @@ from pathlib import Path
 PORT = int(os.getenv("PORT", "8090"))
 KIBANA_URL = os.getenv("KIBANA_URL", "http://localhost:5601")
 LEARNING_URL = os.getenv("LEARNING_URL", "http://localhost:8091")
+# Kibana Quest's playground page (plan-docs/KIBANA_QUEST.md, G-5). The launcher shows its card only once
+# this names an http(s) page, which happens when the quest is published.
+QUEST_URL = os.getenv("KIBANA_QUEST_URL", "").strip()
+QUEST_URL = QUEST_URL if re.fullmatch(r"https?://[^\s\"'<>]+", QUEST_URL) else ""
 LOG_FILE = Path(os.getenv("LOG_DIR", "/tmp")) / "browser-telemetry.json"
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 _log_writer = logging.getLogger("browser-telemetry")
@@ -147,6 +151,7 @@ class Handler(BaseHTTPRequestHandler):
                 INDEX.read_text(encoding="utf-8")
                 .replace("__KIBANA_URL__", json.dumps(KIBANA_URL))
                 .replace("__LEARNING_URL__", json.dumps(LEARNING_URL))
+                .replace("__QUEST_URL__", json.dumps(QUEST_URL))
             )
             self.respond(page.encode(), "text/html; charset=utf-8")
         elif self.path == "/preparing":

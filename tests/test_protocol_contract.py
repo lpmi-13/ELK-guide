@@ -90,7 +90,7 @@ class ProtocolSampleTests(unittest.TestCase):
         self.assertEqual({item["reason"] for item in SAMPLES["server_messages"]["failed"]}, {"failed", "aborted", "missing", "timeout"})
         self.assertEqual({run["state"] for run in SAMPLES["rest"]["run"]},
                          {"CREATED", "ACTIVATING", "WARMING", "READY", "INVESTIGATING", "COMPLETED", "FAILED", "ABORTED"})
-        self.assertEqual(set(SAMPLES["rest"]["feedback"]), {"guided", "solo", "challenge", "demonstration"})
+        self.assertEqual(set(SAMPLES["rest"]["feedback"]), {"guided", "challenge", "demonstration"})
 
     def test_a_guided_walkthrough_without_a_focus_sends_null_not_an_empty_string(self):
         for command in SAMPLES["server_messages"]["command"]:

@@ -6,7 +6,7 @@
   "scripts": {
     "record": "node recorder.mjs",
     "audit": "node coach-audit.mjs",
-    "audit:mvp": "node coach-audit.mjs --mvp --mode demonstration --mode guided --mode challenge",
+    "audit:mvp": "node coach-audit.mjs --mvp --mode demonstration --mode guided",
     "gremlin": "node gremlin.mjs"
   },
   "dependencies": {

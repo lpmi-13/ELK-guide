@@ -59,12 +59,19 @@
     .scenario-card .meta { margin-top:auto;padding-top:6px;color:#76cdb0;font-size:15px;line-height:1.4; }
     .scenario-card .unavailable { color:#ffad9f;font-size:15px;line-height:1.4; }
     .launch-controls #start { width:100%; }
+    /* Kibana Quest (plan-docs/KIBANA_QUEST.md, G-5): a link card, shown once the quest is published. */
+    .quest-card { display:flex;flex-direction:column;gap:4px;box-sizing:border-box;margin-top:16px;padding:13px 15px;border:1px solid #3d566b;border-left:4px solid #78c7ff;border-radius:8px;background:#10202e;color:#eef5fb;text-decoration:none; }
+    .quest-card[hidden] { display:none; }
+    .quest-card:hover { border-color:#78c7ff; }
+    .quest-card strong { font-size:17px;line-height:1.3; }
+    .quest-card span { color:#c6d4df;font-size:15px;line-height:1.45; }
+    .quest-card .quest-open { color:#78c7ff;font-weight:700; }
     /* Under the cards: the mode and key side by side, then Start across the full width. */
     .launch-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); column-gap: 18px; align-items: start; }
     .launch-controls > * { min-width: 0; }
     .launch-controls .control-group { display: flex; flex-direction: column; }
     .launch-controls .control-group > label:first-child { margin-top: 0; }
-    .launch-controls #start, .launch-controls #launch-status, .launch-controls .muted { grid-column: 1 / -1; }
+    .launch-controls #start, .launch-controls #launch-status, .launch-controls .muted, .launch-controls .quest-card { grid-column: 1 / -1; }
     .launch-controls #start { margin-top: 14px; }
     .launch-controls .muted { margin: 10px 0 0; }
     .field-help { font-size: 14px; line-height: 1.4; }
@@ -115,14 +122,14 @@
       <div class="section-heading">
         <h2>Choose a Kibana scenario</h2>
       </div>
-      <p class="intro">Pick a production problem and investigate it in Kibana. Watch a demonstration, get guided practice, or try a challenge. You only read data here, so nothing you do can change it.</p>
+      <p class="intro">Pick a production problem and investigate it in Kibana. Watch a demonstration, then try it yourself with guided practice. You only read data here, so nothing you do can change it.</p>
       <form id="start-form" class="launch-layout">
         <div id="scenario-catalog" class="scenario-catalog" role="radiogroup" aria-label="Available scenarios"><p class="catalog-msg" role="status">Loading scenarios…</p></div>
         <div class="launch-controls">
           <div class="control-group">
             <label id="mode-label" for="mode">Assistance mode</label>
             <span class="select-control">
-              <select id="mode"><option value="demonstration" selected>Demonstration</option><option value="guided">Guided practice</option><option value="challenge">Challenge</option></select>
+              <select id="mode"><option value="demonstration" selected>Demonstration</option><option value="guided">Guided practice</option></select>
             </span>
           </div>
           <div class="control-group">
@@ -136,6 +143,11 @@
           <button id="start" type="submit" disabled>Start selected scenario</button>
           <p id="launch-status" role="status" aria-live="polite" hidden></p>
           <p class="muted">Some scenarios need Kibana features that this installation may not have. Those scenarios are turned off, and the reason is shown.</p>
+          <a id="quest-card" class="quest-card" target="_blank" rel="noopener" hidden>
+            <strong>Kibana Quest</strong>
+            <span>When you are ready to work on your own, Kibana Quest gives you a live incident in a separate lab. Find the cause in Kibana, then fix it within 30 minutes.</span>
+            <span class="quest-open">Open Kibana Quest ↗</span>
+          </a>
         </div>
       </form>
     </section>
@@ -143,6 +155,13 @@
   <script>
     const kibanaUrl = __KIBANA_URL__ === 'same-origin' ? location.origin : __KIBANA_URL__;
     const learningUrl = __LEARNING_URL__ === 'same-origin' ? `${location.origin}/incident-coach/learning` : __LEARNING_URL__;
+    // Kibana Quest's page (KIBANA_QUEST_URL): empty until the quest is published, and then its card shows.
+    const questUrl = __QUEST_URL__;
+    if (/^https?:\/\//.test(questUrl)) {
+      const questCard = document.querySelector('#quest-card');
+      questCard.href = questUrl;
+      questCard.hidden = false;
+    }
     const form = document.querySelector('#start-form');
     const modeSelect = document.querySelector('#mode');
     const modeControl = modeSelect.closest('.select-control');

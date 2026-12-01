@@ -245,22 +245,14 @@ export interface GuidedAnswerCommand extends CommandBase {
   restore_state: RestoreState;
 }
 
-/** A Discover challenge (solo practice) sends one card: no answer form, and nothing about the reference
- * route. The learner presses "I finished", which posts their view and pins to the answer endpoint. */
-export interface SoloCommand extends CommandBase {
-  mode: 'challenge';
-  type: 'investigate';
-  value: null;
-}
-
-/** A challenge on another surface sends only the answer form: nothing about the reference route. */
+/** A challenge sends only the answer form: nothing about the reference route. */
 export interface ChallengeCommand extends CommandBase {
   mode: 'challenge';
   type: AnswerCommandType;
   value: CommandValue | null;
 }
 
-export type Command = DemonstrationStepCommand | DemonstrationDebriefCommand | GuidedStepCommand | GuidedAnswerCommand | SoloCommand | ChallengeCommand;
+export type Command = DemonstrationStepCommand | DemonstrationDebriefCommand | GuidedStepCommand | GuidedAnswerCommand | ChallengeCommand;
 
 interface EvaluationBase {
   goals_progressed: string[];
@@ -502,6 +494,8 @@ export interface GuidedFeedback {
   summary: string;
   assistance: {hints: number; demonstrated_steps: number; hinted_steps: number; shown_steps: number; told_steps: number; independent_steps: number; step_count: number};
   steps: GuidedStepFeedback[];
+  /** Kibana Quest's playground page, linked at the end of the debrief; null until the quest is published. */
+  quest_url: string | null;
 }
 
 export interface StepDetour {
@@ -533,29 +527,6 @@ export interface ChallengeFeedback extends ScoredFeedbackBase {
   total: number;
 }
 
-/** A finished Discover challenge: solved or not, with what was still missing and what the view held. */
-export interface SoloFeedback {
-  scored: true;
-  solo: true;
-  solved: boolean;
-  /** What was still wrong when the learner finished (empty when solved); never names the answer. */
-  missing: string[];
-  /** The scenario's name, the debrief's heading. */
-  title: string;
-  total: number;
-  summary: string;
-  /** How many records the learner's search kept when they finished. */
-  events: number;
-  /** The evidence fields the learner pinned, and the ones the reference route pins. */
-  pinned: string[];
-  reference_pinned: string[];
-  /** The problem the evidence shows, as the demonstration's summary states it. */
-  problem: string;
-  /** From the briefing to the finish, or null when the briefing's reading time is not known. */
-  seconds_active: number | null;
-  reference_steps: string[];
-}
-
 export interface DemonstrationFeedback extends ScoredFeedbackBase {
   scored: false;
   total: null;
@@ -563,7 +534,7 @@ export interface DemonstrationFeedback extends ScoredFeedbackBase {
   demonstration_summary: DemonstrationSummary;
 }
 
-export type Feedback = GuidedFeedback | SoloFeedback | ChallengeFeedback | DemonstrationFeedback;
+export type Feedback = GuidedFeedback | ChallengeFeedback | DemonstrationFeedback;
 
 export interface ErrorResponse {
   error: string;
@@ -580,7 +551,7 @@ export interface ProtocolSamples {
     run: NonEmpty<RunPublic>;
     action_response: NonEmpty<ActionResponse>;
     session_status: NonEmpty<SessionStatus>;
-    feedback: {guided: NonEmpty<GuidedFeedback>; solo: NonEmpty<SoloFeedback>; challenge: NonEmpty<ChallengeFeedback>; demonstration: NonEmpty<DemonstrationFeedback>};
+    feedback: {guided: NonEmpty<GuidedFeedback>; challenge: NonEmpty<ChallengeFeedback>; demonstration: NonEmpty<DemonstrationFeedback>};
     error: NonEmpty<ErrorResponse>;
   };
 }

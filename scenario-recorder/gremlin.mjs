@@ -8,6 +8,9 @@ import {INSTRUMENT, Record, api, appOf, config, deleteRun, evaluate, playwright,
 import {LearnerTab} from './audit/session.mjs';
 
 const MODES = ['demonstration', 'guided', 'challenge'];
+// The launcher offers demonstration and guided practice (solo practice gave way to Kibana Quest). A
+// challenge still runs when asked for (--mode challenge), started through the launcher's API call.
+const DEFAULT_MODES = ['demonstration', 'guided'];
 const QUERIES = [
   'http.response.status_code is 503',
   'http.response.status_code: 999',
@@ -57,7 +60,7 @@ export function parseArgs(argv) {
       process.exit(0);
     } else throw new Error(`unknown argument ${arg}`);
   }
-  if (!options.modes.length) options.modes = MODES;
+  if (!options.modes.length) options.modes = DEFAULT_MODES;
   if (options.modes.some(mode => !MODES.includes(mode))) throw new Error(`mode must be one of ${MODES.join(', ')}`);
   for (const name of ['seed', 'episode', 'episodes', 'actions', 'timeout']) {
     if (!Number.isSafeInteger(options[name]) || options[name] < (['episodes', 'actions', 'timeout'].includes(name) ? 1 : 0)) throw new Error(`${name} must be a nonnegative integer${['episodes', 'actions', 'timeout'].includes(name) ? ' greater than zero' : ''}`);

@@ -3,6 +3,8 @@
 // card, pointer, spotlight and evidence rings on screen — and checking each beat as it happens.
 import {INSTRUMENT, KNOWN_SILENT_FAILURES, READ_COACH, api, appOf, config, evaluate, insideViewport, overlapShare, sleep} from './harness.mjs';
 
+// The modes the launcher offers (solo practice, the old Challenge, gave way to Kibana Quest).
+const LAUNCHER_MODES = ['demonstration', 'guided'];
 const ANSWER_COMMANDS = new Set(['request_answer', 'request_diagnosis', 'show_debrief', 'orient']);
 const INTERNAL_TEXT = [/\$\{[^}]*\}/, /\brun-[0-9a-f]{8,}/, /\blab-[0-9a-f]{8,}/, /\bsession-[0-9a-f]{8,}/, /\b(?:truth|param|var)\.[a-z_]+/];
 
@@ -33,14 +35,15 @@ export class LearnerTab {
   // Starting a run
 
   // Through the launcher, as a learner: pick the card, the mode and the key, then Start; the
-  // preparation tab becomes the Kibana tab. Packs the launcher doesn't list (another track) are started
-  // through the same API call and handoff the launcher makes.
+  // preparation tab becomes the Kibana tab. Packs the launcher doesn't list (another track), and a mode
+  // it doesn't offer (a challenge), are started through the same API call and handoff the launcher makes.
   async launch() {
     const {scenario, mode, key} = this.spec;
     const catalog = (await api('/api/catalog')).body;
     const entry = catalog?.scenarios?.find(item => item.id === scenario);
-    if (entry) return this.launchFromLauncher(entry, mode, key);
-    this.record.note(`${scenario} is not on the launcher's track; started through the launcher's API call and handoff`);
+    if (entry && LAUNCHER_MODES.includes(mode)) return this.launchFromLauncher(entry, mode, key);
+    this.record.note(entry ? `the launcher doesn't offer ${mode}; started through the launcher's API call and handoff`
+      : `${scenario} is not on the launcher's track; started through the launcher's API call and handoff`);
     return this.launchByHandoff(scenario, mode, key);
   }
 

@@ -24,6 +24,9 @@ PUBLIC_KIBANA_URL=
 PUBLIC_LAUNCHER_URL=/launcher
 TELEMETRY_KIBANA_URL=same-origin
 TELEMETRY_LEARNING_URL=same-origin
+# Kibana Quest's playground page. Set it only once a quest version with an incident is published
+# (plan-docs/KIBANA_QUEST.md, release gates): until then the launcher and debriefs show no quest link.
+KIBANA_QUEST_URL=
 EOF
 
 LAB_PREBUILT=1 ./build-all.sh

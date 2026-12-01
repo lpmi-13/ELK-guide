@@ -154,9 +154,7 @@ class PublicWordingTests(unittest.TestCase):
             session = generator.new_session(entry["id"], "challenge")
             session["briefing_acknowledged"] = True
             opening = server.next_command(session)
-            # Solo practice on Discover opens on its one card; other surfaces open on the answer form.
-            self.assertEqual(opening["type"], "investigate" if server.solo_supported(session) else opening["type"])
-            self.assertIn(opening["type"], {"investigate", "request_answer", "request_diagnosis"})
+            self.assertIn(opening["type"], {"request_answer", "request_diagnosis"})
             self.assertEqual(opening["narration"], session["manifest"]["scenario"]["brief"])
             for field in ("reasoning", "evidence", "concept"):
                 self.assertEqual(opening[field], "", f"{entry['id']}: {field}")

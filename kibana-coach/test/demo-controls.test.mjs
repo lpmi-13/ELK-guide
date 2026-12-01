@@ -251,7 +251,7 @@ test('hints stay with their step and Advance moves through a success card', () =
   const nodes = Object.fromEntries([
     '#hint-card', '#hint-label', '#hint-text', '#mode', '#objective', '#pause',
     '#demonstrate', '#incident-info', '#advance', '#hint', '#diagnosis', '#review-feedback',
-    '#phase-eyebrow', '#phase-headline', '#phase-detail', '#phase-why', '#phase-why-text', '#solo-note', '#stop', '#finish',
+    '#phase-eyebrow', '#phase-headline', '#phase-detail', '#phase-why', '#phase-why-text',
   ].map(selector => [selector, {hidden: false, textContent: '', style: {}, classList: {add() {}, remove() {}}}]));
   nodes['#stage-actions'] = {hidden: true, replaceChildren() {}};
   nodes['#stage'] = {hidden: false, offsetWidth: 300, classList: {add() {}, remove() {}}};
@@ -455,64 +455,4 @@ test('the reasoning folds when that is what clears the evidence, and the shorter
   panel.placeAwayFrom(null);
   assert.equal(panel.size, 356);
   assert.ok(panel.pos.top + 356 <= 530 - 16, `card at ${JSON.stringify(panel.pos)} covers the row`);
-});
-
-test('solo practice offers I finished instead of an answer form, and Stop asks before leaving', () => {
-  const Panel = loadClass('../src/ui/coach-panel.js', 'IncidentCoachPanel',
-    ['requestAnimationFrame'], [callback => callback()]);
-  const panel = Object.create(Panel.prototype);
-  const classes = new Set();
-  const nodes = Object.fromEntries([
-    '#hint-card', '#hint-label', '#hint-text', '#mode', '#objective', '#pause',
-    '#demonstrate', '#incident-info', '#advance', '#hint', '#diagnosis', '#review-feedback',
-    '#phase-eyebrow', '#phase-headline', '#phase-detail', '#phase-why', '#phase-why-text', '#solo-note', '#finish',
-  ].map(selector => [selector, {hidden: false, textContent: '', style: {}, classList: {add() {}, remove() {}}}]));
-  nodes['#stop'] = {textContent: 'Stop', title: '', classList: {add: name => classes.add(name), remove: name => classes.delete(name)}};
-  nodes['#stage-actions'] = {hidden: true, replaceChildren() {}};
-  nodes['#stage'] = {hidden: false, offsetWidth: 300, classList: {add() {}, remove() {}}};
-  nodes['.progress'] = {hidden: false};
-  nodes['.progress span'] = {style: {}};
-  panel.root = {querySelector: selector => nodes[selector]};
-  panel.host = {hidden: true};
-  panel.panel = {hidden: true};
-  panel.spotlight = {hide() {}};
-  panel.currentBriefing = {headline: 'Incident'};
-  panel.clearEvidenceHighlights = () => {};
-  panel.renderPhase = () => {};
-  panel.resetCountdown = () => {};
-  panel.refit = () => {};
-  panel.placeAwayFrom = () => {};
-  let stops = 0;
-  panel.onStop = () => { stops += 1; };
-
-  panel.showCommand({command_id: 'c1', step_id: 'submit', step_index: 5, step_count: 6, mode: 'challenge', type: 'investigate', narration: 'brief'}, null);
-  assert.equal(nodes['#diagnosis'].hidden, true);
-  assert.equal(nodes['#solo-note'].hidden, false);
-  assert.match(nodes['#solo-note'].textContent, /pin the field/);
-  assert.match(nodes['#solo-note'].textContent, /press the “I finished” button/);
-  assert.equal(nodes['#finish'].hidden, false);
-  assert.equal(nodes['#finish'].disabled, false);
-  assert.equal(nodes['#finish'].textContent, 'I finished');
-  panel.setFinishing(true);
-  assert.equal(nodes['#finish'].disabled, true);
-  panel.setFinishing(false);
-  assert.equal(nodes['#incident-info'].hidden, false);
-  assert.equal(nodes['#hint'].hidden, true);
-  assert.equal(nodes['#demonstrate'].hidden, true);
-  assert.match(nodes['#stop'].title, /return to the scenario list/);
-
-  panel.pressStop();
-  assert.equal(stops, 0);
-  assert.equal(nodes['#stop'].textContent, 'Stop and leave?');
-  assert.ok(classes.has('armed'));
-  panel.pressStop();
-  assert.equal(stops, 1);
-  assert.equal(nodes['#stop'].textContent, 'Stop');
-
-  // Elsewhere Stop acts at once.
-  panel.showCommand({command_id: 'g1', step_id: 'scope', step_index: 0, step_count: 2, mode: 'guided', type: 'set_time_range', narration: 'Set the window.'}, null);
-  assert.equal(nodes['#solo-note'].hidden, true);
-  assert.equal(nodes['#finish'].hidden, true);
-  panel.pressStop();
-  assert.equal(stops, 2);
 });
