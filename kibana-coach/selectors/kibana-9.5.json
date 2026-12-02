@@ -45,6 +45,7 @@
     "kibana.correlated_logs": ["[data-test-subj='apmTransactionDistributionTabContent'] [role='tab']", "[data-test-subj*='correlatedLogs']"],
     "kibana.apm_transactions_table": ["[data-test-subj='transactionsGroupTable']"],
     "kibana.apm_latency_distribution": ["[data-test-subj='apmCorrelationsChart']", "[data-test-subj='apmTransactionDistributionTabContent']"],
+    "kibana.apm_failed_rate_chart": ["[data-test-subj='errorRate']"],
     "kibana.apm_trace_sample_pager": ["nav[aria-label='Trace sample pages']"],
     "kibana.apm_waterfall": ["[data-test-subj='waterfallContainer']"],
     "kibana.apm_trace_logs": ["[data-test-subj='apmTransactionDistributionTabContent'] [data-test-subj='embeddedSavedSearchDocTable'] .euiDataGridRow", "[data-test-subj='apmTransactionDistributionTabContent'] [data-test-subj='embeddedSavedSearchDocTable']", "[data-test-subj='embeddedSavedSearchDocTable']"],

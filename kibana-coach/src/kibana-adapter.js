@@ -376,7 +376,19 @@ class KibanaAdapter {
         for (const application of globalThis.KibanaApplicationAdapters || []) await application.returnHome?.(command, this, coach, signal);
       }
       const applicationAdapter = (globalThis.KibanaApplicationAdapters || []).find(item => item.commands.has(command.type));
-      if (applicationAdapter) return await applicationAdapter.perform(command, this, coach, {timingScale, signal});
+      if (applicationAdapter) {
+        const startedOn = location.href;
+        try {
+          return await applicationAdapter.perform(command, this, coach, {timingScale, signal});
+        } catch (error) {
+          // A learner who clicks a link while the coach acts (APM's Settings, a second after Show me) takes
+          // the control away with the old page. A surface that can find its step's page goes back there
+          // and acts once more, rather than failing a step the learner asked to see.
+          if (!command.command_id || !applicationAdapter.returnHome || location.href === startedOn || !/^Kibana target (not found|disappeared)/.test(error.message)) throw error;
+          await applicationAdapter.returnHome(command, this, coach, signal);
+          return await applicationAdapter.perform(command, this, coach, {timingScale, signal});
+        }
+      }
       // add_filter drives the Add-filter popover and resolves its own targets, so it must not
       // pre-resolve command.target (packs historically point it at the unregistered filter bar).
       if (command.type === 'add_filter') return await this.addFilter(command.value, coach, timingScale, signal);
@@ -390,6 +402,25 @@ class KibanaAdapter {
       this.readBeat = null;
       this.holdAction = null;
     }
+  }
+
+  // A surface that keeps its search outside Discover's URL state (APM's environment and window) says
+  // whether the page differs from the run's search, and puts it back, so a result card can show its
+  // evidence. A gremlin learner chose the last minute while the coach opened a service, and the
+  // Transactions table the card talked about was empty.
+  resultViewDiffers(command) {
+    const application = (globalThis.KibanaApplicationAdapters || []).find(item => item.commands.has(command.type));
+    return Boolean(application?.resultDiffers?.(command));
+  }
+
+  keepsResultView(command) {
+    return Boolean((globalThis.KibanaApplicationAdapters || []).find(item => item.commands.has(command.type))?.resultDiffers);
+  }
+
+  async restoreResultView(command, coach, signal) {
+    const application = (globalThis.KibanaApplicationAdapters || []).find(item => item.commands.has(command.type));
+    if (!application?.resultDiffers?.(command)) return;
+    await application.restoreResult(command, this, coach, signal);
   }
 
   async pointAt(target, coach, timingScale, signal, activity, {activate = false, showClick = true, hold = true, targetName = null, arrive = true} = {}) {

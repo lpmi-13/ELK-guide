@@ -86,3 +86,39 @@ test('a time-only restore of an ES|QL view sets the window and keeps the ES|QL q
   assert.deepEqual(params._a.query, {esql: 'FROM lab-x | LIMIT 10'});
   assert.deepEqual(params._a.dataSource, {type: 'esql'});
 });
+
+// A gremlin learner opened APM's Settings a moment after Show me: the service row the coach was about
+// to click went with the old page, and Show me failed.
+test('a step whose control went with the page goes back to its page and acts once more', async () => {
+  const location = {href: 'http://localhost:5601/s/lab/app/apm/services'};
+  const calls = [];
+  const surface = {
+    commands: new Set(['select_apm_service']),
+    async returnHome() { calls.push(`home ${location.href}`); location.href = 'http://localhost:5601/s/lab/app/apm/services'; return true; },
+    async perform() {
+      calls.push('perform');
+      if (calls.filter(call => call === 'perform').length === 1) {
+        location.href = 'http://localhost:5601/s/lab/app/apm/settings/general-settings';
+        throw new Error('Kibana target disappeared before click: Open the service');
+      }
+      return {type: 'apm_service_selected'};
+    },
+  };
+  const previous = globalThis.KibanaApplicationAdapters;
+  globalThis.KibanaApplicationAdapters = [surface];
+  try {
+    const {KibanaAdapter} = loadAdapter(location);
+    const step = {type: 'select_apm_service', command_id: 'c-1', target: 'kibana.apm_service'};
+    assert.deepEqual(await new KibanaAdapter().perform(step, {}), {type: 'apm_service_selected'});
+    assert.deepEqual(calls, ['home http://localhost:5601/s/lab/app/apm/services', 'perform', 'home http://localhost:5601/s/lab/app/apm/settings/general-settings', 'perform']);
+
+    // On the same page the failure is real, and a coach repair (no command id) never retries.
+    calls.length = 0;
+    surface.perform = async () => { calls.push('perform'); throw new Error('Kibana target not found: kibana.apm_service'); };
+    await assert.rejects(new KibanaAdapter().perform(step, {}), /not found/);
+    await assert.rejects(new KibanaAdapter().perform({...step, command_id: null}, {}), /not found/);
+    assert.equal(calls.filter(call => call === 'perform').length, 2);
+  } finally {
+    globalThis.KibanaApplicationAdapters = previous;
+  }
+});

@@ -98,7 +98,9 @@ export interface RestoreState {
 /** What a result card rings on the page (or the opening goal card, for goal_focus). */
 export interface EvidenceFocus {
   kind: 'histogram' | 'query' | 'filter' | 'top_values' | 'document' | 'columns' | 'table_row' | 'request_line' | 'panel_filter' | 'no_results' | 'field_cardinality'
-    | 'entity' | 'inventory_outlier' | 'esql_row' | 'span_details' | 'alert_summary';
+    | 'entity' | 'inventory_outlier' | 'esql_row' | 'span_details' | 'alert_summary' | 'registered';
+  /** 'registered': the selector registry's targets to ring, by name (kibana.apm_latency_distribution). */
+  names?: string[];
   field?: string;
   fields?: string[];
   /** 'field_cardinality': give one of the listed rows the primary evidence color. */

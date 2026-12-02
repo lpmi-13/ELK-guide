@@ -234,15 +234,15 @@
       "severity": "SEV-2",
       "owner": "${param.incident.label} Platform",
       "environment": "Production · ${param.incident.service}",
-      "observed_minutes_ago": [6, 10, 13],
+      "observed_minutes_ago": [4, 6, 8],
       "channels": ["synthetics", "pager", "support"],
       "headline": "${param.incident.label} p95 latency is over the customer SLO",
-      "summary": "${param.incident.label} requests are completing slowly in production. The first service still responds, so the time is probably spent deeper in its dependencies.",
-      "impact": "Customers wait several seconds for a response, and some give up. The on-call engineer needs the downstream operation that takes up the trace's critical path.",
+      "summary": "${param.incident.label} requests are completing slowly in production. The service still answers, so the time may be spent waiting on a call it makes.",
+      "impact": "Customers wait several seconds for a response, and some give up. The on-call engineer needs to know which call inside those requests takes the time.",
       "signals": [
         {"label": "SLO", "value": "${param.incident.label} p95 above 2.5 s for 3 windows"},
         {"label": "Probe", "value": "The ${param.incident.transaction} step is always slow"},
-        {"label": "Triage request", "value": "Find the slow dependency and operation"}
+        {"label": "Triage request", "value": "Find the call that makes these requests slow"}
       ]
     },
     "trace-error-propagation": {
@@ -279,15 +279,15 @@
       "severity": "SEV-2",
       "owner": "${param.incident.label} Platform",
       "environment": "Production · ${param.incident.service}",
-      "observed_minutes_ago": [6, 9, 13],
+      "observed_minutes_ago": [4, 6, 8],
       "channels": ["support", "pager", "monitoring"],
-      "headline": "A request trace failed without the exception details",
-      "summary": "A customer request trace ends in failure, but its span metadata doesn't include the application error needed to explain it.",
-      "impact": "The request could not complete, and first-line support has no useful error reason. Use the trace and its time to find the exact application log.",
+      "headline": "${param.incident.label} requests are failing, and the traces don't say why",
+      "summary": "Customers see errors from ${param.incident.label}. APM traces show these requests failing, but not the reason.",
+      "impact": "First-line support can't tell customers what went wrong. The on-call engineer needs the application log line that explains the failure.",
       "signals": [
-        {"label": "Trace", "value": "The failed request is captured from start to end"},
-        {"label": "Evidence gap", "value": "The span metadata has no exception details"},
-        {"label": "Triage request", "value": "Find the application log linked to the trace"}
+        {"label": "Trace", "value": "Failed requests are captured from start to end"},
+        {"label": "Evidence gap", "value": "The traces don't include the reason for the failure"},
+        {"label": "Triage request", "value": "Find the log line from a failed request"}
       ]
     },
     "cpu-saturation": {

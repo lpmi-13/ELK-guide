@@ -161,6 +161,7 @@ export class LearnerTab {
       return;
     }
     if (event.kind === 'ws_out' && event.message?.message_type === 'action' && event.message.actor === 'learner') this.learnerActions.add(event.message.sequence);
+    if (event.kind === 'result_card') this.resultPresentedAt = event.t;
     if (!this.current) return;
     if ((event.kind === 'click' || event.kind === 'input' || event.kind === 'enter') && event.target && !event.target.inCoach) {
       this.current[event.kind === 'click' ? 'clicks' : 'inputs'].push({subject: event.target.subject, text: event.target.text, value: event.value, trusted: event.trusted, path: event.path});
@@ -257,6 +258,13 @@ export class LearnerTab {
           command.resultAt = Date.now();
           command.resultApp = appOf(state.page.url);
           command.resultOnDestination = command.apps.size > 1 && command.resultApp === appOf(state.page.url);
+        } else if (!command.rings && this.resultPresentedAt > command.resultAt) {
+          // The coach presented the card again (it put back a search the learner changed while reading it):
+          // that card is read afresh, its rings arriving a beat after it. A gremlin that changed the window and
+          // pressed Continue 0.9 s later had the new card judged before its rings could arrive.
+          command.resultAt = this.resultPresentedAt;
+          command.resultChecked = false;
+          command.resultChecks = null;
         }
         command.rings = Math.max(command.rings, state.rings.length);
         if (Date.now() - command.resultAt > 1200 && !command.resultChecked) {

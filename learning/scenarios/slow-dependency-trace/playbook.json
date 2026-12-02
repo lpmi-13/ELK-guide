@@ -1,1 +1,169 @@
-{"schema_version":2,"id":"slow-dependency-trace-playbook","extends":"apm.json","variables":{"title":"Slow dependency investigation","service":"${param.incident.service}","inspect_command":"select_span","inspect_target":"kibana.trace_span","inspect_label":"the longest dependency span","transaction":"${param.incident.transaction}","decisive":"${param.incident.operation}","trace_evidence":"The highlighted waterfall shows this one request's path and how long each step took. Next, inspect the step that matters most.","inspect_evidence":"Span details shows ${param.incident.operation} took ${param.durations.span_ms} ms, ${param.durations.share}% of the ${param.incident.service} transaction. ${truth.conclusion}"}}
+{
+  "schema_version": 2,
+  "id": "slow-dependency-trace-playbook",
+  "extends": "apm.json",
+  "variables": {
+    "title": "Slow dependency investigation",
+    "service": "${param.incident.service}",
+    "label": "${param.incident.label}",
+    "peer": "${param.incident.peer}",
+    "inspect_command": "select_span",
+    "inspect_target": "kibana.trace_span",
+    "inspect_label": "the longest span",
+    "transaction": "${param.incident.transaction}",
+    "decisive": "${param.incident.operation}",
+    "trace_evidence": "The highlighted waterfall draws this request's steps as bars on a timeline. Under the ${param.incident.transaction} transaction, one span, ${param.incident.operation}, runs for almost the whole request. A span is one step inside a request, such as a call to another service.",
+    "inspect_evidence": "The highlighted Span details show that ${param.incident.operation} took ${param.durations.span_ms} ms of this ${param.durations.total_ms} ms request. ${truth.conclusion}"
+  },
+  "overrides": {
+    "demonstration_summary": {
+      "title": "Slow dependency investigation complete",
+      "checks": [
+        {
+          "title": "The slow requests",
+          "detail": "We opened the service the report named, and its transaction group with the highest latency."
+        },
+        {
+          "title": "One request",
+          "detail": "We read one slow request's trace, where one call took up most of the time."
+        },
+        {
+          "title": "The call",
+          "detail": "We opened that span's details, which named the call and how long it took."
+        }
+      ],
+      "answer": {
+        "finding": "${truth.finding}",
+        "scope": "${truth.scope}",
+        "conclusion": "${truth.conclusion}",
+        "evidence": "Span details named ${truth.finding}: ${param.durations.span_ms} ms of a ${param.durations.total_ms} ms ${truth.scope} request."
+      }
+    }
+  },
+  "goal_overrides": {
+    "scope": {
+      "narration": "The report is about one service's slow requests. In APM's Service inventory, open that service.",
+      "reasoning": "The report names the service, so it is the first thing to narrow to. Opening it keeps other services' requests out of what you compare.",
+      "evidence": "The service's page lists its transaction groups: one row for each kind of request it handles.",
+      "demonstration": {
+        "narration": "The report is about slow ${var.label} requests. I'll open the ${var.service} service from APM's Service inventory, which lists every service.",
+        "reasoning": "The report names the service, so it is the first thing to narrow to. Opening it keeps other services' requests out of what we compare.",
+        "evidence": "The highlighted Transactions table has one row for each kind of request ${var.service} handles, called a transaction group. ${var.transaction} has a much higher average latency than ${var.peer}."
+      },
+      "hints": [
+        "Start from the service the report names.",
+        "APM's Service inventory lists every service. Click a service's name to open it.",
+        "Open ${var.service}. Show me can take you there."
+      ],
+      "drifts": [
+        {
+          "action": [
+            "apm_service_selected"
+          ],
+          "validators": [
+            {
+              "kind": "detail_not",
+              "field": "value",
+              "value": "${var.service}"
+            }
+          ],
+          "note": "You opened ${action.value}. The report is about a different service."
+        }
+      ]
+    },
+    "group": {
+      "title": "Open the slowest transaction group",
+      "narration": "The report is about slow requests. In the service's Transactions table, open the transaction group with the highest latency.",
+      "reasoning": "A service's latency mixes every kind of request it handles. One transaction group holds requests of one kind, so its samples show where their time goes.",
+      "evidence": "The group's page shows how long its requests took, and samples of single requests.",
+      "demonstration": {
+        "narration": "${var.transaction} has a much higher average latency than ${var.peer}. I'll open ${var.transaction}, to look at requests of that one kind.",
+        "reasoning": "A service's latency mixes every kind of request it handles. One transaction group holds requests of one kind, so its samples show where their time goes.",
+        "evidence": "The highlighted Latency distribution counts this group's requests by how long they took. Every request sits in one bar, above the 2.5-second limit in the report. So the slowness is in every request of this kind, not in a few.",
+        "evidence_focus": {
+          "kind": "registered",
+          "names": [
+            "kibana.apm_latency_distribution"
+          ]
+        }
+      },
+      "hints": [
+        "Start from the slowness the report describes.",
+        "In the service's Transactions table, compare the Latency column, and open the slowest group.",
+        "Open ${var.transaction}. Show me can open it."
+      ],
+      "drifts": [
+        {
+          "action": [
+            "transaction_group_opened"
+          ],
+          "validators": [
+            {
+              "kind": "detail_not",
+              "field": "value",
+              "value": "${var.transaction}"
+            }
+          ],
+          "note": "You opened ${action.value}. Compare its latency with the other transaction groups in the service's table."
+        }
+      ],
+      "reference_action": {
+        "command": "open_transaction_group",
+        "target": "kibana.transaction_group",
+        "arguments": {
+          "service": "${var.service}",
+          "transaction": "${var.transaction}"
+        }
+      }
+    },
+    "isolate": {
+      "title": "Read one slow request's trace",
+      "narration": "Read a sample of these slow requests. Its waterfall, under Trace sample, shows each step of one request on a timeline.",
+      "reasoning": "A latency chart can't show where the time went. A trace shows one request's steps in order, and how long each one took.",
+      "evidence": "The waterfall shows each step of this request as a bar on a timeline.",
+      "demonstration": {
+        "narration": "Every request of this kind took about as long, so any sample is typical. I'll step to the next one and read its waterfall: one request's steps on a timeline.",
+        "reasoning": "A latency chart can't show where the time went. A trace shows one request's steps in order, and how long each one took.",
+        "evidence": "${var.trace_evidence}"
+      },
+      "hints": [
+        "Move from the whole group to one request.",
+        "Scroll down to Trace sample. Its waterfall shows one request, and the arrows beside it step to others.",
+        "Read any sample's waterfall. Show me can step to one."
+      ],
+      "reference_action": {
+        "command": "select_trace_sample",
+        "target": "kibana.trace_sample",
+        "arguments": {
+          "service": "${var.service}",
+          "transaction": "${var.transaction}"
+        }
+      }
+    },
+    "inspect": {
+      "title": "Open the span that takes the time",
+      "narration": "A span is one step inside a request, such as a call to another service. Open the span that takes up most of the request's time.",
+      "reasoning": "A request can be slow in its own work or while it waits on a call. A span's details show which call it was, and its share of the request.",
+      "evidence": "Span details name the call and show how long it took.",
+      "demonstration": {
+        "narration": "I'll open ${var.decisive}, the span with the longest bar, to see what it called and how long it took.",
+        "reasoning": "A request can be slow in its own work or while it waits on a call. A span's details show which call it was, and its share of the request.",
+        "evidence": "${var.inspect_evidence}"
+      },
+      "hints": [
+        "Follow the longest bar under the transaction.",
+        "Click a span's row in the waterfall to open its details.",
+        "Open ${var.decisive}. Show me can open it."
+      ],
+      "reference_action": {
+        "command": "${var.inspect_command}",
+        "target": "${var.inspect_target}",
+        "arguments": {
+          "service": "${var.service}",
+          "transaction": "${var.transaction}",
+          "span": "${var.decisive}"
+        }
+      }
+    }
+  }
+}

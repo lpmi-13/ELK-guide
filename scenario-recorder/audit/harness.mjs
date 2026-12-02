@@ -127,6 +127,19 @@ export const INSTRUMENT = () => {
     }).observe(cursor, {attributes: true, attributeFilter: ['class']});
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchCursor, {once: true}); else watchCursor();
+  // Each time a result card is presented. The coach presents one again after putting back a search the
+  // learner changed while reading it, and its rings arrive a beat after it, as they did the first time.
+  const watchResult = () => {
+    const stage = document.querySelector('#adaptive-incident-coach')?.shadowRoot?.querySelector('#stage');
+    if (!stage) return setTimeout(watchResult, 500);
+    let showing = stage.classList.contains('result');
+    new MutationObserver(() => {
+      const now = stage.classList.contains('result');
+      if (now && !showing) push('result_card', {});
+      showing = now;
+    }).observe(stage, {attributes: true, attributeFilter: ['class']});
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchResult, {once: true}); else watchResult();
   audit.drain = () => audit.events.splice(0);
 };
 

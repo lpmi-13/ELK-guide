@@ -17,8 +17,8 @@ The MVP is thirteen scenarios, each offered in Demonstration and Guided modes (d
 | Drill down from a dashboard spike | `dashboard-drilldown-to-evidence` | A dashboard, filtering every panel from one value, and Explore in Discover | Yes |
 | Inspect two panels that disagree | `dashboard-panel-inspection` | A panel's Inspect flyout and its request | Yes |
 | Rank failing routes with ES\|QL | `esql-top-failing-routes` | The ES\|QL query language, its editor and results table | Yes |
-| Find a slow dependency in a trace | `slow-dependency-trace` | APM services, transactions and the trace waterfall | Not yet |
-| Correlate a trace with its logs | `trace-log-correlation` | A trace's correlated logs | Not yet |
+| Find a slow dependency in a trace | `slow-dependency-trace` | APM services, transactions, the trace waterfall and span details | Yes |
+| Correlate a trace with its logs | `trace-log-correlation` | A trace's correlated logs (its Logs tab) | Yes |
 
 A scenario is included only when its demonstration and guided modes show Kibana UI that no other included scenario shows. The launcher lists the catalog entries tagged `"track": "mvp"`, so a pack gets that tag when it joins. The other packs in the catalog stay hidden and unchanged, as the long-term goal (see [PLAN.md](PLAN.md)).
 

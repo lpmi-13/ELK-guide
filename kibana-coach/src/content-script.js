@@ -236,6 +236,7 @@ function startIncidentCoach() {
       await restoreSearch(command.result_state, signal);
     }
     if (command.type === 'set_time_range') await adapter.restoreHistogram?.(coach, signal);
+    if (adapter.resultViewDiffers?.(command)) await restoreResultView(command, signal);
     const evidence = await adapter.findEvidence(command, signal);
     if (advanceAfterAction === signal) {
       // An Advance pressed during the action hurried its mechanics, not its result.
@@ -249,7 +250,8 @@ function startIncidentCoach() {
     let restoring = null;
     let repairError = null;
     const searchChanged = () => command.result_state && searchDiffersFrom(command.result_state);
-    const viewChanged = () => searchChanged() || (command.type === 'set_time_range' && adapter.histogramHidden?.());
+    const viewChanged = () => searchChanged() || (command.type === 'set_time_range' && adapter.histogramHidden?.())
+      || Boolean(adapter.resultViewDiffers?.(command));
     const repair = async () => {
       if (!viewChanged()) return;
       if (restoring) return restoring;
@@ -258,6 +260,7 @@ function startIncidentCoach() {
         try {
           if (searchChanged()) await restoreSearch(command.result_state, signal);
           if (command.type === 'set_time_range') await adapter.restoreHistogram?.(coach, signal);
+          if (adapter.resultViewDiffers?.(command)) await restoreResultView(command, signal);
           const refreshed = await adapter.findEvidence(command, signal);
           coach.showResult(command, refreshed);
         } finally {
@@ -276,7 +279,7 @@ function startIncidentCoach() {
       }
       timer = setTimeout(watch, 150);
     };
-    if (command.result_state || command.type === 'set_time_range') timer = setTimeout(watch, 150);
+    if (command.result_state || command.type === 'set_time_range' || adapter.keepsResultView?.(command)) timer = setTimeout(watch, 150);
     try {
       while (true) {
         await coach.waitForAdvance(signal);
@@ -444,6 +447,18 @@ function startIncidentCoach() {
       const esql = (adapter.currentView() || {}).language === 'esql';
       adapter.restoreDiscoverState(state, esql ? {timeOnly: true} : {includeTime: true});
       await adapter.resultsSettled(signal, {grace: 1200});
+    } finally {
+      adapter.performing = false;
+      observer?.rebaseline();
+    }
+  }
+
+  // APM keeps its window in its own URL parameters, which a learner can change while the coach acts or
+  // while its result card is up. The coach's own change is not the learner's.
+  async function restoreResultView(command, signal) {
+    adapter.performing = true;
+    try {
+      await adapter.restoreResultView(command, coach, signal);
     } finally {
       adapter.performing = false;
       observer?.rebaseline();
