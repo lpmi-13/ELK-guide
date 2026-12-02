@@ -22,6 +22,13 @@
         {"service": "auth", "error_message": "session key validation failed", "noise_a": "auth token refresh throttled", "noise_b": "auth cache eviction noisy", "exclude_fragment": "token refresh throttled", "status": 401},
         {"service": "checkout", "error_message": "cart total recalculation failed", "noise_a": "checkout promo cache refreshed late", "noise_b": "checkout session store compacting", "exclude_fragment": "promo cache refreshed late", "status": 500}
       ]
+    },
+    "timing": {
+      "choose": [
+        {"noticed": 8, "first": 9, "first_seconds": 540, "flood_interval_seconds": 8},
+        {"noticed": 13, "first": 14, "first_seconds": 840, "flood_interval_seconds": 13},
+        {"noticed": 17, "first": 18, "first_seconds": 1080, "flood_interval_seconds": 17}
+      ]
     }
   },
   "provisioning": {
@@ -29,6 +36,8 @@
     "seeded_events": {
       "signal_count": 24,
       "noise_count": 180,
+      "signal_window_seconds": [10, "${param.timing.first_seconds}"],
+      "signal_starts_at_oldest": true,
       "signal": {
         "service": {"name": "${param.incident.service}"},
         "event": {"outcome": "failure"},
@@ -65,7 +74,7 @@
         {
           "count": 60,
           "offset_seconds": 22,
-          "interval_seconds": 15,
+          "interval_seconds": "${param.timing.flood_interval_seconds}",
           "trace": "own",
           "event": {
             "service": {"name": "${param.incident.service}"},

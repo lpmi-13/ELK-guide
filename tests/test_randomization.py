@@ -519,6 +519,47 @@ class RandomizationTests(unittest.TestCase):
                 self.assertNotIn("checkout", manifest["scenario"]["title"].lower())
                 self.assertNotIn("${", json.dumps(briefing))
 
+    # The incident's own failures in each log hunt (not the background, nor everyday rejections).
+    INCIDENT_FAILURES = {
+        "http-error-regression": lambda document, parameters: document["http"]["response"]["status_code"] >= 500,
+        "rare-error-signature": lambda document, parameters: document["event"]["outcome"] == "failure",
+        "auth-rejection-surge": lambda document, parameters: document.get("authentication", {}).get("rejection_reason") == parameters["incident"]["reason"],
+        "deployment-version-regression": lambda document, parameters: document["event"]["outcome"] == "failure" and document["service"]["name"] == parameters["incident"]["service"],
+        "log-pattern-noise-reduction": lambda document, parameters: document["event"]["outcome"] == "failure",
+        "discover-time-window": lambda document, parameters: document["http"]["response"]["status_code"] == parameters["incident"]["status"],
+        "schema-drift-data-quality": lambda document, parameters: document.get("schema", {}).get("route_present") is False,
+    }
+
+    def test_every_briefing_reports_the_problem_after_its_first_failure(self):
+        """No report comes in before the problem it reports. In every log hunt the first failure falls in
+        an earlier clock minute than the briefing's noticed time, so the table never shows a report at 14:12
+        and the first failure at 14:12:40. The coach's recommended window holds that first failure, so the
+        histogram it opens on shows when the failures began. A pack that reports only when the problem was
+        noticed draws its timing with the first failure one minute before (``timing.first``), and seeds a
+        failure at exactly that moment; its briefing's choices name the same noticed times."""
+        from datetime import datetime, timedelta
+        evaluator = sys.modules["engine.evaluator"]
+        briefings = json.loads((ROOT / "learning/incident-briefings.json").read_text())["scenarios"]
+        self.assertEqual(set(self.INCIDENT_FAILURES), set(LOG_HUNT_PACKS))
+        for pack, failing in self.INCIDENT_FAILURES.items():
+            timings = self.template(pack)["parameters"]["timing"]["choose"]
+            self.assertEqual(sorted(briefings[pack]["observed_minutes_ago"]), sorted(timing["noticed"] for timing in timings), pack)
+            for seed in range(24):
+                manifest = self.materialize(pack, seed)
+                created, timing = datetime.fromisoformat(manifest["created_at"]), manifest["parameters"]["timing"]
+                failures = [datetime.fromisoformat(document["@timestamp"]) for document in self.controller.generate_seeded_events(manifest)
+                            if failing(document, manifest["parameters"])]
+                noticed = created - timedelta(minutes=self.server.select_detected_offset(manifest))
+                first = min(failures)
+                start = evaluator.recommended_window_start(evaluator.incident_moments(manifest, timing["noticed"]))
+                minute = lambda moment: moment.replace(second=0, microsecond=0)
+                with self.subTest(pack=pack, seed=seed):
+                    self.assertLess(minute(first), minute(noticed))
+                    self.assertLessEqual(start, first)
+                    if "first" in timing and "rollout" not in timing:
+                        self.assertEqual(first, created - timedelta(minutes=timing["first"]))
+                        self.assertEqual(timing["first"], timing["noticed"] + 1)
+
     def test_every_log_hunt_filter_comes_from_a_value_a_survey_revealed(self):
         """No demonstrated filter may name a value the learner hasn't been shown on screen.
 

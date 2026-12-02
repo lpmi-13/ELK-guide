@@ -247,6 +247,25 @@
           ]
         }
       ]
+    },
+    "timing": {
+      "choose": [
+        {
+          "noticed": 12,
+          "first": 13,
+          "first_seconds": 780
+        },
+        {
+          "noticed": 17,
+          "first": 18,
+          "first_seconds": 1080
+        },
+        {
+          "noticed": 21,
+          "first": 22,
+          "first_seconds": 1320
+        }
+      ]
     }
   },
   "provisioning": {
@@ -257,6 +276,11 @@
     "seeded_events": {
       "signal_count": "${param.volume.missing}",
       "noise_count": 90,
+      "signal_window_seconds": [
+        10,
+        "${param.timing.first_seconds}"
+      ],
+      "signal_starts_at_oldest": true,
       "signal": {
         "schema": {
           "route_present": false

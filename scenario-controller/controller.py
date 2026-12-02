@@ -1025,9 +1025,16 @@ def generate_seeded_events(manifest):
     # By default the incident runs right up to now. A pack can bound it instead (seconds before now,
     # newest first) so the histogram shows normal traffic both before and after the incident.
     newest, oldest = (int(value) for value in profile.get("signal_window_seconds", (10, 600)))
+    # `signal_starts_at_oldest` puts the last one exactly at the oldest bound, so the incident's first
+    # failure is a known moment (the pack's `timing.first`) that its briefing can come after. The draw
+    # is still taken, so every other value stays as it was.
+    starts_at_oldest = bool(profile.get("signal_starts_at_oldest"))
     signal_documents = []
     for sequence in range(signal_count):
-        timestamp = now - timedelta(seconds=generator.randint(newest, oldest))
+        offset = generator.randint(newest, oldest)
+        if starts_at_oldest and sequence == signal_count - 1:
+            offset = oldest
+        timestamp = now - timedelta(seconds=offset)
         # Log rows pair up as one request's two lines. An APM trace has one root, though: two transactions
         # sharing a trace.id double its spans and draw "the trace document is incomplete" (verified 9.5.2).
         trace_key = sequence if application == "apm" else sequence // 2
@@ -1276,11 +1283,15 @@ def create_alert_rule(manifest, resource):
     # objects, verified 9.5.2), so a pack names its rule per run (`${run_id}`): an earlier run's Space
     # can still hold one under the same name for COMPLETED_RETENTION_SECONDS.
     rule_id = _substitute(resource.get("id", f"lab-{manifest['run_id'][-12:]}"), manifest)
-    query = json.dumps({"query": {"term": {"event.outcome.keyword": "failure"}}})
+    # A run can hold routine rules beside its incident's, each matching its own events (`query`). One
+    # with `exclude_previous_hits` counts only matches newer than its last check, so it fires once on
+    # its events and recovers at the next check (verified 9.5.2: Recovered 5 s after Active, and it
+    # stays so). Kibana's own rule form checks that option by default.
+    query = json.dumps({"query": _substitute(resource.get("query", {"term": {"event.outcome.keyword": "failure"}}), manifest)})
     payload = {
         "name": resource.get("name", "Active customer-impact signal"), "consumer": "stackAlerts", "rule_type_id": ".es-query", "enabled": True,
         "schedule": {"interval": resource.get("interval", "5s")}, "actions": [],
-        "params": {"searchType": "esQuery", "esQuery": query, "index": [f"lab-{manifest['run_id']}"] , "timeField": "@timestamp", "timeWindowSize": 15, "timeWindowUnit": "m", "size": 100, "thresholdComparator": ">", "threshold": [0], "aggType": "count", "groupBy": "all", "excludeHitsFromPreviousRun": False},
+        "params": {"searchType": "esQuery", "esQuery": query, "index": [f"lab-{manifest['run_id']}"] , "timeField": "@timestamp", "timeWindowSize": 15, "timeWindowUnit": "m", "size": 100, "thresholdComparator": ">", "threshold": [0], "aggType": "count", "groupBy": "all", "excludeHitsFromPreviousRun": bool(resource.get("exclude_previous_hits", False))},
     }
     path = f"/s/{manifest['space_id']}/api/alerting/rule/{quote(rule_id)}"
     status, response = kibana_json(path, "POST", payload, timeout=30)

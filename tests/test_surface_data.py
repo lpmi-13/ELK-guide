@@ -270,6 +270,72 @@ class AlertRuleTests(unittest.TestCase):
         made, calls = self.create(manifest, {"POST": (409, {"error": "Conflict"}), "GET": (200, {})})
         self.assertEqual([method for method, _path in calls], ["POST", "GET"])
 
+    @staticmethod
+    def matches(document, query):
+        """A rule's `term` query against a seeded document (`message.keyword` reads `message`)."""
+        (field, value), = query["term"].items()
+        current = document
+        for part in field.removesuffix(".keyword").split("."):
+            current = current.get(part) if isinstance(current, dict) else None
+        return current == value
+
+    def rules(self, manifest):
+        """Each managed rule as the controller sends it to Kibana: its name, query and params."""
+        sent = []
+        def kibana(path, method="GET", payload=None, *args, **kwargs):
+            sent.append(payload)
+            return 200, {}
+        with patch.object(self.controller, "kibana_json", side_effect=kibana):
+            for resource in manifest["scenario"]["provisioning"]["managed_resources"]:
+                self.controller.create_alert_rule(manifest, resource)
+        return [{"name": rule["name"], "query": json.loads(rule["params"]["esQuery"])["query"], "params": rule["params"]} for rule in sent]
+
+    def test_routine_alerts_fire_beside_the_incident_and_leave_its_alert_as_it_was(self):
+        """G-9: the page's alert arrives among routine ones. One fires on harmless warnings, one has
+        already recovered, and neither changes what the incident's alert counts or opens."""
+        from datetime import datetime
+        for seed in range(12):
+            with self.subTest(seed=seed):
+                manifest = self.manifest(f"run-0000000001{seed:02d}")
+                documents = self.controller.generate_seeded_events(manifest)
+                incident, firing, recovered = self.rules(manifest)
+                parameters = manifest["parameters"]
+                self.assertEqual(incident["name"], f"{parameters['incident']['label']} customer failures")
+                self.assertEqual([firing["name"], recovered["name"]], [parameters["routine"]["firing"]["name"], parameters["routine"]["recovered"]["name"]])
+                # The coach finds a row by its rule's name, so no routine name may hold the incident's.
+                for routine in (firing, recovered):
+                    self.assertNotIn(incident["name"], routine["name"])
+                    self.assertNotIn("customer", routine["name"].lower())
+                # Only the recovered rule counts new matches alone, which is what makes it recover.
+                self.assertEqual([rule["params"]["excludeHitsFromPreviousRun"] for rule in (incident, firing, recovered)], [False, False, True])
+                self.assertEqual(incident["query"], {"term": {"event.outcome.keyword": "failure"}})
+                counted = [document for document in documents if self.matches(document, incident["query"])]
+                for routine in (firing, recovered):
+                    own = [document for document in documents if self.matches(document, routine["query"])]
+                    self.assertGreaterEqual(len(own), 5, routine["name"])
+                    # Harmless: warnings from successful work, none of them in the incident's count.
+                    self.assertTrue(all(document["event"]["outcome"] == "success" and document["log"]["level"] == "warn" for document in own))
+                    self.assertFalse(any(self.matches(document, routine["query"]) for document in counted))
+                # Every routine warning is inside the rules' 15-minute window, so the firing alert is active.
+                anchor = self.controller._seed_anchor(manifest)
+                for document in documents:
+                    if self.matches(document, firing["query"]):
+                        age = (anchor - datetime.fromisoformat(document["@timestamp"])).total_seconds()
+                        self.assertTrue(0 < age < 15 * 60, age)
+
+    def test_readiness_waits_for_every_rule_and_the_table_lists_every_status(self):
+        manifest = self.manifest("run-000000000009")
+        validators = manifest["scenario"]["provisioning"]["readiness_validators"]
+        text = json.dumps(validators)
+        for resource in manifest["scenario"]["provisioning"]["managed_resources"]:
+            self.assertIn(resource["id"], text)
+        recovered = next(item for item in validators if item["id"] == "routine-recovered")
+        query = self.controller._substitute(recovered["query"], manifest)
+        self.assertIn({"term": {"kibana.alert.status": "recovered"}}, query["bool"]["filter"])
+        self.assertIn({"term": {"kibana.alert.rule.uuid": "routine-recovered-run-000000000009"}}, query["bool"]["filter"])
+        # Kibana's Alerts page lists only active alerts unless its Status control is cleared.
+        self.assertIn("field_name:kibana.alert.status,selected_options:!()", manifest["scenario"]["starting_view"]["path"])
+
 
 class BackgroundRequestTests(unittest.TestCase):
     """A run's ordinary background traffic reaches hours before its own seeded hour and hours after it

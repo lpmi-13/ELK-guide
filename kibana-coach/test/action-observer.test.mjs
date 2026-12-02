@@ -296,3 +296,42 @@ test('a sort the learner picks is reported from the URL, not Discover writing it
   observer.captureSort();
   assert.equal(reports.length, 1);
 });
+
+// The alert pack lists routine alerts beside the page's own, so every alert step must know which alert
+// it is on (verified 9.5.2: the row's expand cell also holds its More actions button, whose menu opens
+// outside the row, and the details page's title is the alert's rule).
+test("an alert's More actions menu opens no alert, and its View alert details names that menu's row", () => {
+  const rules = {0: 'Feed sync delayed↦', 1: 'Deprecated API in use↦', 2: 'Loyalty customer failures↦'};
+  const titles = {};
+  const document = {
+    querySelector: selector => {
+      const row = selector.match(/kibana\.alert\.rule\.name'\]\[data-gridcell-row-index='([^']+)'/);
+      if (row) return rules[row[1]] ? {textContent: rules[row[1]]} : null;
+      if (selector.includes("kibana.alert.rule.name']")) return {};
+      const subject = selector.match(/data-test-subj='([^']+)'\]$/);
+      return subject && titles[subject[1]] ? {textContent: titles[subject[1]]} : null;
+    },
+  };
+  const {observer} = makeObserver(document, {pathname: '/s/lab-1/app/observability/alerts', hash: '', href: ''});
+  const inCell = (row, button) => ({closest: selector => {
+    if (selector.includes('expandColumn')) return {getAttribute: () => row};
+    if (selector === 'button') return {};
+    return selector.includes(button) ? {} : null;
+  }});
+  assert.deepEqual(observer.alertsAction({target: inCell('2', 'alertsTableRowActionMore')}, 'alertsTableRowActionMore'), []);
+  const menu = {closest: () => null};
+  assert.deepEqual(observer.alertsAction({target: menu}, 'viewAlertDetailsPage').map(action => [action.type, action.details.value]),
+    [['alert_opened', 'Loyalty customer failures'], ['alert_reason_inspected', 'Loyalty customer failures']]);
+  // The expand button itself still opens its row's alert.
+  assert.deepEqual(observer.alertsAction({target: inCell('0', 'expand-event')}, 'expand-event').map(action => action.details.value), ['Feed sync delayed']);
+  // On an alert's details page, its history tab and View in Discover name that alert.
+  titles.alertDetailsPageTitle = 'Deprecated API in use';
+  assert.deepEqual(observer.alertsAction({target: menu}, 'relatedAlertsTab').map(action => action.details.value), ['Deprecated API in use']);
+  const held = [];
+  observer.holdPivot = action => held.push(action);
+  assert.deepEqual(observer.alertsAction({target: menu}, 'alertDetailsPage_viewInDiscover_.es-query'), []);
+  assert.deepEqual(held.map(action => [action.type, action.details.value]), [['alert_source_opened', 'Deprecated API in use']]);
+  // The summary's link to the alert's source entity (a gremlin found it reported as an alert named after
+  // the run's environment) opens no alert.
+  assert.deepEqual(observer.alertsAction({target: {closest: selector => (selector === 'tr' ? {} : null)}}, 'o11yAlertSourceLink'), []);
+});

@@ -237,6 +237,30 @@ class PackRuleTests(unittest.TestCase):
                 self.assertGreaterEqual((noticed - start).total_seconds(), 60)
                 self.assertLess((noticed - start).total_seconds(), 6 * 60)
 
+    def test_a_routine_alert_never_answers_the_page(self):
+        """G-9: the alert pack lists routine alerts beside the page's own. Opening one, reading its
+        details or opening its events completes nothing and leaves a note naming both alerts (the guided
+        check-in shows it). The page's own alert completes each step."""
+        entry = next(item for item in CATALOG if item["id"] == "active-alert-triage")
+        actions = {"scope": "alert_opened", "isolate": "alert_reason_inspected", "inspect": "alert_source_opened"}
+        for seed in (3, 8):
+            session = self.session(entry, seed)
+            parameters = session["manifest"]["parameters"]
+            page = f"{parameters['incident']['label']} customer failures"
+            evidence = {"assertions": {item["id"]: True for item in session["manifest"]["scenario"]["truth"]["assertions"]}}
+            goals = session["playbook"]["goals"]
+            for index, (goal, action) in enumerate(actions.items()):
+                done = {item["id"] for item in goals[:index]}
+                for routine in (parameters["routine"]["firing"]["name"], parameters["routine"]["recovered"]["name"]):
+                    with self.subTest(seed=seed, goal=goal, routine=routine):
+                        wrong = self.server.evaluate_action({**session, "completed_goals": set(done)}, {"type": action, "actor": "learner", "details": {"value": routine}}, evidence)
+                        self.assertEqual(wrong["outcome"], "drift")
+                        self.assertEqual(wrong["goals_progressed"], [])
+                        self.assertIn(routine, wrong["note"])
+                        self.assertIn(page, wrong["note"])
+                right = self.server.evaluate_action({**session, "completed_goals": set(done)}, {"type": action, "actor": "learner", "details": {"value": page}}, evidence)
+                self.assertIn(goal, right["goals_progressed"])
+
 
 class NonMvpAnswerTests(unittest.TestCase):
     """Every pack's answers are graded on the facts they state, in the learner's own words.

@@ -232,6 +232,11 @@ export class LearnerTab {
       await this.record.event({kind: 'coach', step: command?.message.step_id || null, url: state.page.url, eyebrow: state.eyebrow, headline: state.headline,
         detail: state.detail, choices: state.choices, status: state.status, cursor: state.cursor, spotlight: state.spotlight, rings: state.rings, panel: state.panel});
     }
+    // A gremlin (its `inRoute`) can take a demonstration off the scenario's pages while the coach acts.
+    // The coach's "needs another attempt" answers that from the moment the page leaves, and this reading
+    // can come before the runner has noticed the navigation itself (a gremlin left for Stack Management
+    // mid-step, and the retry was read 0.8 s before the runner recorded the navigation).
+    if (this.inRoute && command?.message.mode === 'demonstration' && state.page?.url && !this.inRoute(state.page.url)) this.leftDuringAction = Date.now();
     const retryAfterLeaving = this.leftDuringAction && Date.now() - this.leftDuringAction < 20000 && /needs another attempt/i.test(state.status?.text || '');
     if (state.status?.error && state.status.text && !this.expectErrors && !retryAfterLeaving) this.record.fail('coach_error', `the coach reported an error: ${state.status.text}`);
     else if (retryAfterLeaving && !this.notedRetry) {

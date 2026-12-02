@@ -6,7 +6,7 @@
   "overrides": {"demonstration_summary": {
     "title": "Alert triage complete",
     "checks": [
-      {"title": "The alert", "detail": "We opened the alert the page named, and saw its status."},
+      {"title": "The alert", "detail": "We picked the alert the page named, not the routine alerts beside it, and read its status."},
       {"title": "Its reason", "detail": "We read its reason, to see what crossed the threshold and whether the condition still held."},
       {"title": "The events behind it", "detail": "We opened the documents its rule matched, and they showed real customer failures."}
     ],
@@ -22,20 +22,20 @@
       "title": "Open the alert from the page",
       "concept": "An alert's status only means something together with its rule's reason and the time it ran.",
       "narration": "The page named the alert rule that fired. Find that rule's alert in the Alerts table and open it.",
-      "reasoning": "The Alerts table lists alerts from every rule. Starting from the one the page named keeps the others out of the decision.",
+      "reasoning": "The page reported failing customer requests and named the rule behind them. The table also lists alerts from rules that watch internal work. Those don't answer this page.",
       "evidence": "The alert's details show its rule, its status and its reason.",
       "demonstration": {
-        "narration": "The page came from the rule ${var.alert}. I'll open that rule's alert, so we can read what it found before judging its impact.",
-        "reasoning": "The Alerts table lists alerts from every rule and time. Opening the one the page named keeps the others out of the decision.",
+        "narration": "The page named the rule ${var.alert}, for failing customer ${param.incident.objects}. ${param.routine.firing.name} and ${param.routine.recovered.name} are named for internal work, so I'll open ${var.alert}.",
+        "reasoning": "Only ${var.alert} matches what the page reported. ${param.routine.firing.name} is still active and ${param.routine.recovered.name} has recovered, but both watch internal work, not customers.",
         "evidence": "The highlighted title and status show this is ${var.alert}, and that it is still active. Its Reason says what crossed the threshold. Status alone doesn't yet prove that customers are affected."
       },
       "hints": [
-        "Start from the alert the page named.",
-        "In the Alerts table, the Rule column names each alert's rule. The icon at the start of a row opens that alert.",
+        "Start from the alert the page named. Its rule is named for what customers are seeing.",
+        "In the Alerts table, the Rule name column names each alert's rule. The icon at the start of a row opens that alert.",
         "Open ${var.alert}. Show me can do it for you."
       ],
       "drifts": [
-        {"action": ["alert_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened ${action.value}. That alert comes from a different rule, not the one the page named."}
+        {"action": ["alert_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened ${action.value}, a different rule's alert. The page reported failing customer requests, and named ${var.alert}."}
       ]
     },
     "isolate": {
@@ -48,6 +48,17 @@
         "Check whether the alert's condition still holds, and what set it off.",
         "In the alert's flyout, Alert details opens its page, with its status, Reason and recent history.",
         "Open the alert's details page. Show me can do it for you."
+      ],
+      "demonstration": {
+        "narration": "I'll open Alert details to read its status and Reason. They show whether the condition still holds, and what crossed the threshold.",
+        "reasoning": "The table showed that a rule can fire and then recover, as ${param.routine.recovered.name} did. So I'll read this alert's current status and Reason before deciding what it means.",
+        "evidence": "The status is still Active, and the highlighted Reason gives the count that crossed the threshold. The events behind it still have to show the impact."
+      },
+      "accepts": [
+        {"action": ["alert_reason_inspected", "alert_history_inspected"], "validators": [{"kind": "selected_value", "value": "${var.alert}"}, {"kind": "result_assertion", "assertion": "signal"}]}
+      ],
+      "drifts": [
+        {"action": ["alert_reason_inspected", "alert_history_inspected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened the details of ${action.value}, a different rule's alert. Read the status and Reason of ${var.alert}, the alert the page named."}
       ]
     },
     "inspect": {
@@ -67,6 +78,12 @@
         "Don't judge the alert from its title alone. Look at the events its rule counted.",
         "On the alert's details page, View in Discover opens the documents its rule matched.",
         "Open View in Discover. Show me can do it for you."
+      ],
+      "accepts": [
+        {"action": ["alert_source_opened"], "validators": [{"kind": "selected_value", "value": "${var.alert}"}, {"kind": "result_assertion", "assertion": "corroboration"}]}
+      ],
+      "drifts": [
+        {"action": ["alert_source_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "These are the events behind ${action.value}, a different rule's alert. Open the events behind ${var.alert}, the alert the page named."}
       ]
     }
   }

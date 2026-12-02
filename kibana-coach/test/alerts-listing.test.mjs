@@ -7,10 +7,11 @@ function loadAlerts(page = {}) {
   const adapter = fs.readFileSync(new URL('../src/kibana-adapter.js', import.meta.url), 'utf8');
   const alerts = fs.readFileSync(new URL('../src/adapters/alerts.js', import.meta.url), 'utf8');
   const scope = {KibanaApplicationAdapters: []};
-  const document = {addEventListener() {}, querySelector: page.querySelector || (() => null)};
+  const document = {addEventListener() {}, querySelector: page.querySelector || (() => null), querySelectorAll: page.querySelectorAll || (() => [])};
   const {KibanaRison} = new Function('location', `${adapter}\nreturn {KibanaRison};`)({});
-  new Function('globalThis', 'document', 'KibanaRison', 'location', 'history', 'dispatchEvent', 'PopStateEvent', alerts)(
-    scope, document, KibanaRison, page.location, page.history, page.dispatchEvent, class { constructor(type) { this.type = type; } });
+  const storage = page.sessionStorage || {getItem: () => null};
+  new Function('globalThis', 'document', 'KibanaRison', 'location', 'history', 'dispatchEvent', 'PopStateEvent', 'sessionStorage', alerts)(
+    scope, document, KibanaRison, page.location, page.history, page.dispatchEvent, class { constructor(type) { this.type = type; } }, storage);
   return {alerts: scope.KibanaApplicationAdapters.find(item => item.name === 'alerts'), KibanaRison};
 }
 
@@ -58,4 +59,62 @@ test('a step that needs the Alerts page takes the learner back to it, in the sam
   // Already there, it changes nothing.
   assert.equal(await alerts.returnToAlerts(host, coach, null), true);
   assert.deepEqual(events, ['popstate']);
+});
+
+// The alert pack opens the Alerts page with its Status control cleared, so the table lists the routine
+// alert that has recovered as well as the active ones. A learner brought back sees it that way again.
+test("a learner brought back to the Alerts page sees the run's own view of it", async () => {
+  const opening = "?_a=(controlConfigs:!((field_name:kibana.alert.status,selected_options:!(),title:Status)),kuery:%27%27)";
+  const location = new URL('http://localhost:5601/s/lab-c08b4a7ad779/app/observability/alerts/9cd0d413');
+  const history = {state: {}, pushState(_state, _title, url) { location.href = String(url); }};
+  const {alerts} = loadAlerts({
+    location, history, dispatchEvent() {},
+    sessionStorage: {getItem: key => (key === 'incident-coach:auto-connect' ? JSON.stringify({home: `/s/lab-c08b4a7ad779/app/observability/alerts${opening}`}) : null)},
+    querySelector: selector => (selector.includes('expand-event') && location.pathname.endsWith('/alerts') ? {} : null),
+  });
+  assert.equal(await alerts.returnToAlerts({wait: async () => {}}, {showTarget() {}}, null), true);
+  assert.equal(location.href, `http://localhost:5601/s/lab-c08b4a7ad779/app/observability/alerts${opening}`);
+  // A run that opened elsewhere has no Alerts view of its own to bring back.
+  const elsewhere = loadAlerts({sessionStorage: {getItem: () => JSON.stringify({home: '/s/lab-1/app/discover#/?_g=()'})}, location: new URL('http://localhost:5601/')}).alerts;
+  assert.equal(elsewhere.homeSearch(), '');
+});
+
+// A learner who opened a routine alert (one the page didn't name) and then pressed Show me for the next
+// step: the open flyout's Alert details button was enough for the coach to carry on, and it would have
+// read the wrong alert's details. The coach closes that flyout and opens the alert the page named.
+test("Show me opens the page's alert when a routine alert's flyout is open", async () => {
+  const page = {flyout: 'Feed sync delayed', closed: 0};
+  const rows = ['Feed sync delayed↦', 'Deprecated API in use↦', 'Loyalty customer failures↦'];
+  const expand = rows.map((_text, row) => ({row}));
+  const location = new URL('http://localhost:5601/s/lab-1/app/observability/alerts');
+  const {alerts} = loadAlerts({
+    location,
+    querySelector: selector => {
+      if (selector.includes('alertsFlyoutTitle')) return page.flyout ? {textContent: page.flyout} : null;
+      if (selector === "[data-test-subj='alertsFlyout']") return page.flyout ? {querySelector: () => ({click() { page.flyout = null; page.closed += 1; }})} : null;
+      const button = selector.match(/expandColumn'\]\[data-gridcell-row-index='(\d+)'\] button/);
+      return button ? expand[Number(button[1])] : null;
+    },
+    querySelectorAll: selector => (selector.includes('kibana.alert.rule.name')
+      ? rows.map((textContent, row) => ({textContent, getAttribute: () => String(row)})) : []),
+  });
+  const pointed = [];
+  const host = {
+    wait: async () => {},
+    waitFor: async target => {
+      if (target === 'kibana.alert_reason' && page.flyout) return {};
+      throw Object.assign(new Error(`not found: ${target}`), {name: 'Error'});
+    },
+    pointAt: async (target, _coach, _scale, _signal, narration) => {
+      pointed.push(narration);
+      if (target.row != null) page.flyout = rows[target.row].replace('↦', '');
+    },
+  };
+  await alerts.reopenAlert('Loyalty customer failures', {details: false}, host, {showTarget() {}}, 1, null);
+  assert.equal(page.closed, 1);
+  assert.equal(page.flyout, 'Loyalty customer failures');
+  assert.deepEqual(pointed, ['Open the alert the page named.']);
+  // With the page's alert already open, it changes nothing.
+  await alerts.reopenAlert('Loyalty customer failures', {details: false}, host, {showTarget() {}}, 1, null);
+  assert.deepEqual(pointed, ['Open the alert the page named.']);
 });

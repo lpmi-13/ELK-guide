@@ -86,6 +86,25 @@
           "precursor": "two price imports touched the same item"
         }
       ]
+    },
+    "timing": {
+      "choose": [
+        {
+          "noticed": 10,
+          "first": 11,
+          "first_seconds": 660
+        },
+        {
+          "noticed": 14,
+          "first": 15,
+          "first_seconds": 900
+        },
+        {
+          "noticed": 18,
+          "first": 19,
+          "first_seconds": 1140
+        }
+      ]
     }
   },
   "provisioning": {
@@ -96,6 +115,11 @@
     "seeded_events": {
       "signal_count": 12,
       "noise_count": 180,
+      "signal_window_seconds": [
+        10,
+        "${param.timing.first_seconds}"
+      ],
+      "signal_starts_at_oldest": true,
       "signal": {
         "service": {
           "name": "${param.incident.service}"

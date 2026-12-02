@@ -56,6 +56,9 @@ DECLARED_DISTRACTORS = {
     "cpu-saturation": "checkout-01",
     "capacity-throughput-saturation": "120 requests/second",
     "active-alert-triage": "recovered",
+    # The field the query itself fixed: it shows one value in Field statistics only because the search
+    # asked for it (the pack's inspect step says so).
+    "schema-drift-data-quality": "schema.route_present: false",
 }
 
 
@@ -295,11 +298,28 @@ def check_readiness(ready, manifest):
 
 def check_truth(manifest):
     assertions = evidence(manifest)
-    checked = {item["id"] for item in manifest["scenario"]["truth"].get("assertions", []) if item["kind"] != "trace_from_action"}
+    # An assertion with a `maximum` ("no successful request left") is judged only inside a learner's
+    # filtered view (server.action_evidence), so an unscoped run can never hold it.
+    checked = {item["id"] for item in manifest["scenario"]["truth"].get("assertions", [])
+               if item["kind"] != "trace_from_action" and "maximum" not in item}
     failing = sorted(item for item in checked if not assertions.get(item))
     if failing:
         raise Failure(f"decisive truth assertions do not hold in the run: {failing} ({assertions})")
     return assertions
+
+
+def assertion_count(manifest, assertion_id):
+    """How many of the run's records an es_count truth assertion matches, unscoped."""
+    assertion = next(item for item in manifest["scenario"]["truth"]["assertions"] if item["id"] == assertion_id)
+    session = server.create_session({"manifest": manifest}, "demonstration")
+    try:
+        query = server.substitute(assertion.get("query", {"match_all": {}}), session)
+    finally:
+        server.sessions.pop(session["id"], None)
+    status, result = request_json(f"{server.ELASTICSEARCH_URL}/lab-{manifest['run_id']}/_count", "POST", {"query": query})
+    if status != 200:
+        raise Failure(f"{manifest['run_id']}: count for {assertion_id} failed ({status}): {result}")
+    return result["count"]
 
 
 def check_distractor_evidence(manifest):
@@ -318,6 +338,12 @@ def check_distractor_evidence(manifest):
             continue
         held = evidence(variant)
         wrongly = [assertion for assertion in differing if held.get(assertion)]
+        if name == "facet":
+            # A facet draw picks which field the incident's records share. The other candidate fields
+            # spread over several values by design, so another facet's value is on some of those records.
+            # It is the wrong answer's evidence only if it is on every record the run's own evidence is.
+            wrongly = [assertion for assertion in wrongly
+                       if assertion_count(variant, assertion) >= assertion_count(manifest, assertion)]
         if wrongly:
             raise Failure(f"another {name} variant's evidence also holds in this run: {wrongly}")
         results[name] = differing

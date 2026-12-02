@@ -258,19 +258,34 @@ class KibanaActionObserver {
     // A grid cell's text ends in a screen-reader marker ("↦").
     const ruleIn = row => row == null ? '' : document.querySelector(`[data-gridcell-column-id='kibana.alert.rule.name'][data-gridcell-row-index='${row}']`)?.textContent?.replace(/↦/g, '').trim() || '';
     if (expand && target.closest('button') && document.querySelector("[data-gridcell-column-id='kibana.alert.rule.name']")) {
-      return [{type: 'alert_opened', details: {value: ruleIn(expand.getAttribute('data-gridcell-row-index'))}, state_after: {app: 'alerts'}}];
+      const row = expand.getAttribute('data-gridcell-row-index');
+      // The cell also holds the row's More actions button (verified 9.5.2: `alertsTableRowActionMore`),
+      // whose menu opens outside the row. Opening that menu opens no alert, so only note whose it is.
+      if (target.closest("[data-test-subj='alertsTableRowActionMore']")) {
+        this.alertMenuRow = row;
+        return [];
+      }
+      return [{type: 'alert_opened', details: {value: ruleIn(row)}, state_after: {app: 'alerts'}}];
     }
     const flyoutAlert = () => document.querySelector("[data-test-subj='alertsFlyoutTitle']")?.textContent?.trim() || '';
+    // The rule of the alert whose details page is open (verified 9.5.2: its title is the rule's name). A
+    // run lists routine alerts beside its own, so a step there needs to know which alert it is.
+    const pageAlert = () => document.querySelector("[data-test-subj='alertDetailsPageTitle']")?.textContent?.trim() || flyoutAlert();
     // The alert's details page shows its Reason, status and history; from the row menu it also opens it.
     if (subject === 'alertsFlyoutAlertDetailsButton') return [{type: 'alert_reason_inspected', details: {value: flyoutAlert()}, state_after: {app: 'alerts'}}];
     if (subject === 'viewAlertDetailsPage') {
-      const value = ruleIn(target.closest?.('[data-gridcell-row-index]')?.getAttribute('data-gridcell-row-index')) || ruleIn('0');
+      // In the row's More actions menu, which opens outside the row: the alert is the menu's row.
+      const value = ruleIn(target.closest?.('[data-gridcell-row-index]')?.getAttribute('data-gridcell-row-index') ?? this.alertMenuRow) || ruleIn('0');
       return [{type: 'alert_opened', details: {value}, state_after: {app: 'alerts'}}, {type: 'alert_reason_inspected', details: {value}, state_after: {app: 'alerts'}}];
     }
-    if (subject === 'relatedAlertsTab') return [{type: 'alert_history_inspected', details: {}, state_after: {app: 'alerts'}}];
+    if (subject === 'relatedAlertsTab') return [{type: 'alert_history_inspected', details: {value: pageAlert()}, state_after: {app: 'alerts'}}];
+    // The alert summary's link to the entity it came from (verified 9.5.2: `o11yAlertSourceLink`, a
+    // service's environment or a host, in a table row) leaves the alert and opens none. Claimed here, so
+    // the older catch-all below doesn't report it as an alert named after that entity.
+    if (subject === 'o11yAlertSourceLink') return [];
     if (subject.startsWith('alertDetailsPage_viewInDiscover_')) {
       // A pivot: reported from Discover once it opens there (see holdPivot).
-      this.holdPivot({type: 'alert_source_opened', details: {}, state_after: {app: 'alerts'}});
+      this.holdPivot({type: 'alert_source_opened', details: {value: pageAlert()}, state_after: {app: 'alerts'}});
       return [];
     }
     return null;

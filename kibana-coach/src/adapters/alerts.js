@@ -44,7 +44,7 @@ globalThis.KibanaApplicationAdapters.push({
       // Point at the link without following it: the step reports first, then the coach opens it here.
       const link = await host.waitFor(command.target, 20000, signal);
       await host.pointAt(link, coach, timingScale, signal, narration, {activate: false});
-      return {type: 'alert_source_opened', details: {}, state_after: {app: 'alerts'}, navigate: new URL(link.getAttribute('href'), location.href).href};
+      return {type: 'alert_source_opened', details: {value: value.value}, state_after: {app: 'alerts'}, navigate: new URL(link.getAttribute('href'), location.href).href};
     }
     if (command.type === 'inspect_alert_reason') await this.reopenAlert(value.value, {details: false}, host, coach, timingScale, signal);
     const target = host.targetNaming(command.target, value.value, await host.waitFor(command.target, 20000, signal));
@@ -78,19 +78,23 @@ globalThis.KibanaApplicationAdapters.push({
 
   // A later step needs the alert still open (its flyout for Alert details, its details page for View in
   // Discover), but a learner may have closed the flyout, reloaded the page or gone back to the table.
-  // Open it again on the way, as the earlier steps did. `name` is the alert's rule; without it, or on a
-  // page that is neither the table nor the alert, the step goes on as it would have.
+  // Open it again on the way, as the earlier steps did. The table also lists routine alerts, and the one
+  // open may be one of those: that counts as no alert open. `name` is the alert's rule; without it, or on
+  // a page that is neither the table nor an alert, the step goes on as it would have.
   async reopenAlert(name, {details}, host, coach, timingScale, signal) {
     const present = async (target, milliseconds) => host.waitFor(target, milliseconds, signal).then(() => true, error => {
       if (error.name === 'AbortError') throw error;
       return false;
     });
-    if (!name || await present(details ? 'kibana.alert_source_link' : 'kibana.alert_reason', 1500)) return;
-    if (!await present('kibana.alert_reason', 500)) {
+    const ours = () => this.openAlertName().includes(name);
+    if (!name || (await present(details ? 'kibana.alert_source_link' : 'kibana.alert_reason', 1500) && ours())) return;
+    if (!(await present('kibana.alert_reason', 500) && ours())) {
+      const other = this.openAlertName();
       if (!await this.returnToAlerts(host, coach, signal)) return;
+      await this.closeFlyout(host, signal);
       await this.listAlert(name, host, coach, timingScale, signal);
       const button = await this.expandButton(name, host, signal);
-      await host.pointAt(button, coach, timingScale, signal, 'Open the alert again.', {activate: true});
+      await host.pointAt(button, coach, timingScale, signal, other ? 'Open the alert the page named.' : 'Open the alert again.', {activate: true});
       if (!await present('kibana.alert_reason', 10000) || !details) return;
     }
     const open = await host.waitFor('kibana.alert_reason', 5000, signal);
@@ -98,8 +102,28 @@ globalThis.KibanaApplicationAdapters.push({
     await present('kibana.alert_source_link', 15000);
   },
 
+  // The rule of the alert open now: its flyout's title over the table, or its details page's title
+  // (verified 9.5.2: `alertsFlyoutTitle` and `alertDetailsPageTitle` are each the rule's name). Empty
+  // when no alert is open.
+  openAlertName() {
+    const title = document.querySelector("[data-test-subj='alertsFlyout'] [data-test-subj='alertsFlyoutTitle']")
+      || document.querySelector("[data-test-subj='alertDetailsPageTitle']");
+    return title?.textContent?.trim() || '';
+  },
+
   onAlertsList() {
     return /\/app\/observability\/alerts\/?$/.test(location.pathname);
+  },
+
+  // The query string the run's Alerts page opened with (`home`, kept by kibana-bootstrap.js), so a
+  // learner brought back sees the table as the run began: a run can open it with every status listed,
+  // where the page's own default lists active alerts only. Empty when the run didn't open there.
+  homeSearch() {
+    let home = null;
+    try { home = JSON.parse(sessionStorage.getItem('incident-coach:auto-connect') || 'null')?.home; } catch (_error) { return ''; }
+    if (typeof home !== 'string') return '';
+    const url = new URL(home, location.origin);
+    return /\/app\/observability\/alerts\/?$/.test(url.pathname) ? url.search : '';
   },
 
   // A learner may have left the Alerts page for another part of Kibana (Observability's Overview, from
@@ -112,7 +136,7 @@ globalThis.KibanaApplicationAdapters.push({
     coach.showTarget(null, 'Going back to the Alerts page…');
     const url = new URL(location.href);
     url.pathname = url.pathname.replace(/\/app\/.*$/, '/app/observability/alerts');
-    url.search = '';
+    url.search = this.homeSearch();
     url.hash = '';
     history.pushState(history.state, '', url);
     dispatchEvent(new PopStateEvent('popstate', {state: history.state}));

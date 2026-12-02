@@ -955,6 +955,25 @@
           }
         ]
       ]
+    },
+    "timing": {
+      "choose": [
+        {
+          "noticed": 6,
+          "first": 7,
+          "first_seconds": 420
+        },
+        {
+          "noticed": 9,
+          "first": 10,
+          "first_seconds": 600
+        },
+        {
+          "noticed": 12,
+          "first": 13,
+          "first_seconds": 780
+        }
+      ]
     }
   },
   "provisioning": {
@@ -965,6 +984,11 @@
     "seeded_events": {
       "signal_count": 32,
       "noise_count": 90,
+      "signal_window_seconds": [
+        10,
+        "${param.timing.first_seconds}"
+      ],
+      "signal_starts_at_oldest": true,
       "noise_lead": {
         "service": "${param.incident.decoy_service}",
         "method": "GET",
