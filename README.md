@@ -4,9 +4,27 @@ A self-contained Docker Compose curriculum, pinned to Elastic Stack 9.5.2, for p
 
 The interactive experience runs directly in the learner's Kibana tab. A local same-origin gateway injects the coach runtime and proxies its authenticated learning WebSocket, so Chrome, Vivaldi, Firefox, and other modern browsers need no extension or other installation. Playwright is limited to headless reference recordings and compatibility checks; it is not a streamed learner browser. See [PLAN.md](PLAN.md) for the larger scenario catalog and delivery roadmap.
 
+## The MVP
+
+The MVP is thirteen scenarios, each offered in Demonstration and Guided modes (decided 2026-12-01). Practising alone, without a coach, moves to Kibana Quest, a separate playground with timed incidents (see `../plan-docs/KIBANA_QUEST.md`).
+
+- **Seven Discover log hunts:** "Find the incident window", "Server errors after a release", "An increase in rejected sign-ins", "Failures after a change", "A rare error in a busy service", "Fewer requests than normal on a dashboard" and "Find the log pattern that matters".
+- **Six scenarios that each show another part of Kibana,** the parts Kibana Quest relies on. They are existing packs, added one at a time as each meets the plan's exposure checklist:
+
+| Scenario | Pack | Kibana UI it shows | In the launcher |
+| --- | --- | --- | --- |
+| Triage an alert you don't know | `active-alert-triage` | The Alerts page, an alert's details and View in Discover | Yes |
+| Drill down from a dashboard spike | `dashboard-drilldown-to-evidence` | A dashboard, filtering every panel from one value, and Explore in Discover | Yes |
+| Inspect two panels that disagree | `dashboard-panel-inspection` | A panel's Inspect flyout and its request | Yes |
+| Rank failing routes with ES\|QL | `esql-top-failing-routes` | The ES\|QL query language, its editor and results table | Yes |
+| Find a slow dependency in a trace | `slow-dependency-trace` | APM services, transactions and the trace waterfall | Not yet |
+| Correlate a trace with its logs | `trace-log-correlation` | A trace's correlated logs | Not yet |
+
+A scenario is included only when its demonstration and guided modes show Kibana UI that no other included scenario shows. The launcher lists the catalog entries tagged `"track": "mvp"`, so a pack gets that tag when it joins. The other packs in the catalog stay hidden and unchanged, as the long-term goal (see [PLAN.md](PLAN.md)).
+
 ## What is implemented
 
-- A catalog-driven launcher scoped to the server's active scenario track, with capability-aware scenario cards.
+- A catalog-driven launcher scoped to the server's active scenario track (the MVP), with capability-aware scenario cards.
 - Twenty-two core scenario packs, all using free Basic-tier Kibana features only.
 - Generic v2 scenario, goal-graph, command/observation, rubric, and run-manifest contracts.
 - Per-run Kibana Spaces, Space-local saved objects, deterministic seeded telemetry, and cleanup.
@@ -184,12 +202,13 @@ PW_CHANNEL=chrome node coach-audit.mjs --scenario http-error-regression --case d
 PW_CHANNEL=chrome node coach-audit.mjs --all --surface dashboard                                   # the manual catalog sweep, one surface at a time
 ```
 
-**Explore mistakes in Discover.** `scenario-recorder/gremlin.mjs` starts a fresh run per episode and mode. The baseline scope uses a seeded mix of searches, time windows, filter removal, reloads, coach controls, answer values, and pauses. The expanded scope also clicks visible chart, field sidebar, menu, flyout, page chrome, and coach card targets. Its action log records click coordinates, element details, URLs, open overlays, and coach state before and after each action. After navigation it tries browser Back and then reload to resume the investigation; intentional Stop and a visible route to restart are separate outcomes. A failure writes the action sequence, coach events, screenshots, DOM, and Playwright trace under `recordings/gremlin/<time>/`; each episode's `summary.json` includes a replay command. Asynchronous UI timing can still change the outcome. By default it runs the launcher's two modes, demonstration and guided. `--mode challenge` still runs a challenge, started through the launcher's API call because the launcher no longer offers it.
+**Explore mistakes.** `scenario-recorder/gremlin.mjs` starts a fresh run per episode and mode. It explores the Kibana pages the scenario's own route visits: Discover, or the Alerts page, a dashboard or APM, plus Discover when one of the scenario's steps opens it. Leaving those pages counts as navigation, which it tries to recover from. The baseline scope uses a seeded mix of searches, time windows, filter removal, reloads, coach controls, answer values, and pauses. The expanded scope also clicks visible chart, field sidebar, menu, flyout, page chrome, and coach card targets. Its action log records click coordinates, element details, URLs, open overlays, and coach state before and after each action. After navigation it tries browser Back and then reload to resume the investigation; intentional Stop and a visible route to restart are separate outcomes. A failure writes the action sequence, coach events, screenshots, DOM, and Playwright trace under `recordings/gremlin/<time>/`; each episode's `summary.json` includes a replay command. Asynchronous UI timing can still change the outcome. By default it runs the launcher's two modes, demonstration and guided. `--mode challenge` still runs a challenge, started through the launcher's API call because the launcher no longer offers it.
 
 ```sh
 cd scenario-recorder
 PW_CHANNEL=chrome node gremlin.mjs --scenario http-error-regression --seed 41 --episodes 2 --actions 8
 PW_CHANNEL=chrome node gremlin.mjs --scope expanded --seed 52 --episodes 2 --actions 8 --viewport 960x720
+PW_CHANNEL=chrome node gremlin.mjs --scenario active-alert-triage --scope expanded --seed 41 --episodes 2 --actions 8  # the Alerts page, then Discover
 PW_CHANNEL=chrome node gremlin.mjs --scope expanded --stop-at 0 --mode guided --actions 1  # classify Stop and restart
 PW_CHANNEL=chrome node gremlin.mjs --scope expanded --navigate-at 0 --mode guided --actions 2  # leave Discover through Kibana's menu, then try Back
 PW_CHANNEL=chrome node gremlin.mjs --replay ../recordings/gremlin/TIME/EPISODE  # replay its exact actions

@@ -1,1 +1,81 @@
-{"schema_version":2,"id":"dashboard-panel-inspection","version":3,"title":"Inspect two panels that disagree","type":"analysis","classification":"core","difficulty":2,"estimated_minutes":15,"brief":"Two dashboard panels seem to disagree. Find out how each one is calculated, and which one answers the incident question.","skills":["panel-inspection","aggregation","filter-scope"],"required_capabilities":["dashboard","spaces","saved_objects"],"parameters":{"incident":{"merge":[{"choose":[{"metric":"failed transactions"},{"metric":"failed charges"},{"metric":"failed captures"},{"metric":"failed authorizations"}]},{"choose":[{"span":"POST /provider/charge"},{"span":"POST /provider/authorize"},{"span":"POST /gateway/capture"},{"span":"POST /issuer/verify"}]}]},"volume":{"choose":[{"transactions":40,"spans":30},{"transactions":36,"spans":26},{"transactions":44,"spans":34},{"transactions":38,"spans":24}]}},"provisioning":{"strategies":["seeded-events","saved-objects"],"seeded_events":{"signal_count":"${param.volume.transactions}","noise_count":100,"signal":{"service":{"name":"payments"},"event":{"outcome":"failure"},"panel":{"metric":"${param.incident.metric}","scope":"transactions only"},"message":"failed payment transaction"},"companions":[{"count":2,"event":{"service":{"name":"payments"},"panel":{"metric":"${param.incident.metric}","comparison":"all events includes spans; ${param.incident.metric} counts transactions"},"message":"panel calculation evidence"}},{"count":"${param.volume.spans}","offset_seconds":45,"interval_seconds":15,"trace":"own","event":{"service":{"name":"payments"},"processor":{"event":"span"},"event":{"outcome":"failure"},"span":{"name":"${param.incident.span}","type":"external"},"message":"payment provider call failed"}}]},"readiness_validators":[{"id":"seeded-signal","kind":"es_count","minimum":25,"query":{"term":{"message.keyword":"failed payment transaction"}}}]},"starting_view":{"app":"dashboards","saved_object":"payments-overview","path":"/app/dashboards#/view/payments-overview"},"truth":{"answers":{"finding":"failed transactions panel","scope":"transactions only","conclusion":"The panels disagree because one counts all events, while the panel that matters counts only failed transactions."},"accept":{"finding":["failed transactions"],"scope":["transactions only","only transactions"],"all_events":["all events","every event","spans"]},"assertions":[{"id":"signal","kind":"es_count","minimum":25,"query":{"term":{"message.keyword":"failed payment transaction"}}},{"id":"corroboration","kind":"es_count","minimum":1,"query":{"term":{"message.keyword":"panel calculation evidence"}}}]},"answer_schema":{"type":"comparison","fields":[{"id":"finding","label":"Panel that answers the question","kind":"string","weight":2},{"id":"scope","label":"What it counts","kind":"string","weight":1},{"id":"conclusion","label":"Explanation","kind":"statement","weight":1,"mentions":["all_events","finding"]},{"id":"evidence","label":"Evidence","kind":"text","scored":false}]},"playbook":"playbook.json","rubric":"rubric.json","cleanup":{"delete_space":true,"delete_run_data":true,"managed_resources":[]}}
+{
+  "schema_version": 2,
+  "id": "dashboard-panel-inspection",
+  "version": 4,
+  "title": "Inspect two panels that disagree",
+  "type": "analysis",
+  "classification": "core",
+  "difficulty": 2,
+  "estimated_minutes": 15,
+  "brief": "Two dashboard panels seem to disagree. Find out how each one is calculated, and which one answers the incident question.",
+  "skills": ["panel-inspection", "aggregation", "filter-scope"],
+  "required_capabilities": ["dashboard", "spaces", "saved_objects"],
+  "parameters": {
+    "incident": {"merge": [
+      {"choose": [
+        {"service": "orders", "route": "/api/orders/submit"},
+        {"service": "payments", "route": "/api/payments/capture"},
+        {"service": "catalog", "route": "/api/catalog/items"},
+        {"service": "checkout", "route": "/checkout/confirm"}
+      ]},
+      {"choose": [
+        {"status": 429, "status_text": "Too Many Requests"},
+        {"status": 403, "status_text": "Forbidden"},
+        {"status": 404, "status_text": "Not Found"},
+        {"status": 409, "status_text": "Conflict"}
+      ]}
+    ]},
+    "volume": {"choose": [{"rejected": 36}, {"rejected": 40}, {"rejected": 44}]}
+  },
+  "provisioning": {
+    "strategies": ["seeded-events", "saved-objects"],
+    "seeded_events": {
+      "signal_count": "${param.volume.rejected}",
+      "signal_window_seconds": [10, 360],
+      "noise_count": 100,
+      "signal": {
+        "service": {"name": "${param.incident.service}"},
+        "event": {"outcome": "failure"},
+        "http": {"request": {"method": "POST"}, "response": {"status_code": "${param.incident.status}"}},
+        "url": {"path": "${param.incident.route}"},
+        "message": "${param.incident.service} request rejected"
+      }
+    },
+    "readiness_validators": [
+      {"id": "seeded-signal", "kind": "es_count", "minimum": 25, "query": {"term": {"message.keyword": "${param.incident.service} request rejected"}}}
+    ]
+  },
+  "starting_view": {
+    "app": "dashboards",
+    "saved_object": "service-health-overview",
+    "path": "/app/dashboards#/view/service-health-overview"
+  },
+  "truth": {
+    "answers": {
+      "finding": "${param.incident.status} ${param.incident.status_text}",
+      "scope": "status codes from 400 up",
+      "conclusion": "The panels disagree because Failed requests counts client errors too. The rise is ${param.incident.status} ${param.incident.status_text} responses from ${param.incident.service}, which 5xx events over time leaves out."
+    },
+    "accept": {
+      "finding": ["${param.incident.status}", "${param.incident.status_text}"],
+      "scope": ["400", "4xx", "client error", "client errors"],
+      "server_errors": ["5xx", "server error", "server errors", "500"]
+    },
+    "assertions": [
+      {"id": "signal", "kind": "es_count", "minimum": 25, "query": {"term": {"message.keyword": "${param.incident.service} request rejected"}}},
+      {"id": "corroboration", "kind": "es_count", "minimum": 1, "query": {"term": {"http.response.status_code": "${param.incident.status}"}}}
+    ]
+  },
+  "answer_schema": {
+    "type": "comparison",
+    "fields": [
+      {"id": "finding", "label": "Status code behind the rise", "kind": "string", "weight": 2},
+      {"id": "scope", "label": "What Failed requests counts", "kind": "string", "weight": 1},
+      {"id": "conclusion", "label": "Explanation", "kind": "statement", "weight": 1, "mentions": ["finding", "server_errors"]},
+      {"id": "evidence", "label": "Evidence", "kind": "text", "scored": false}
+    ]
+  },
+  "playbook": "playbook.json",
+  "rubric": "rubric.json",
+  "cleanup": {"delete_space": true, "delete_run_data": true, "managed_resources": []}
+}

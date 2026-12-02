@@ -122,7 +122,8 @@ export const INSTRUMENT = () => {
       if (!cursor.classList.contains('clicked')) return;
       const box = cursor.getBoundingClientRect();
       const under = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2).find(element => element.id !== 'adaptive-incident-coach');
-      push('pointer_click', {target: describe(under)});
+      const inside = box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+      push('pointer_click', {target: describe(under), inside});
     }).observe(cursor, {attributes: true, attributeFilter: ['class']});
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchCursor, {once: true}); else watchCursor();
@@ -130,10 +131,12 @@ export const INSTRUMENT = () => {
 };
 
 // Optional Kibana requests that do not affect an investigation: the ES|QL editor's lookup-index
-// privilege check, per-user dashboard view tracking, and the external news feed. Recorded as notes.
+// privilege check, per-user dashboard view tracking, the dashboard list's access-control check (500 even
+// when called on its own, verified 9.5.2 with security off), and the external news feed. Recorded as notes.
 export const KNOWN_SILENT_FAILURES = [
   /\/internal\/esql\/lookup_index\/privileges/,
   /\/internal\/dashboard\/user_activity\//,
+  /\/internal\/access_control\/global_access\/dashboard/,
   /\/internal\/cloud_connect\/cluster_details/,
   /^https:\/\/feeds\.elastic\.co\/kibana\//,
 ];

@@ -735,6 +735,46 @@ test('the page a step opened tells its result, then runs whatever the service se
   assert.equal(demo.calls.commands, 2); // now the next command
 });
 
+test('a last step that leaves the page leaves the debrief to the page it opens', async () => {
+  const demo = await makeDemo();
+  demo.client.mode = 'guided';
+  const shown = [];
+  demo.coach.showCompletion = () => shown.push('completion');
+  demo.client.getFeedback = async () => ({});
+  demo.adapter.perform = async () => ({type: 'alert_source_opened', details: {}, navigate: '/app/r?l=DISCOVER'});
+  demo.coach.finishCommand = () => {};
+  demo.coach.onDemonstrate = demo.coach.onDemonstrate || (() => {});
+  const command = {command_id: 'pivot', step_id: 'inspect', mode: 'guided', type: 'navigate_from_alert_to_source', target: 'kibana.alert_source_link',
+    narration: 'Open the events', walkthrough: {narration: 'Open them', reasoning: '', evidence: 'These matched.', learning_focus: [], evidence_focus: null}};
+  await demo.client.onCommand(command);
+  demo.coach.onDemonstrate();
+  for (let index = 0; index < 12; index += 1) await Promise.resolve();
+  assert.equal(JSON.parse(demo.stored.get('incident-coach:carried-result')).evidence, 'These matched.');
+  await demo.client.onComplete(); // the service's "complete" arrives before the page goes
+  assert.deepEqual(shown, []);
+});
+
+test('when the last step opened this page, its result plays before the debrief', async () => {
+  const carried = {command_id: 'pivot', step_id: 'inspect', mode: 'guided', type: 'navigate_from_alert_to_source', evidence: 'This event matched the rule.'};
+  const demo = await makeDemo({carried});
+  demo.client.mode = 'guided';
+  const order = [];
+  demo.coach.finishCommand = () => order.push('result read');
+  demo.coach.showCompletion = () => order.push('completion');
+  demo.client.getFeedback = async () => ({});
+  demo.coach.stopObserving = () => {};
+  const complete = demo.client.onComplete();
+  void demo.client.onComplete(); // a reconnect's resend must not start a second result or debrief
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(demo.calls.result.command.command_id, 'pivot');
+  assert.deepEqual(order, []); // the debrief waits for the learner to read the result
+  demo.calls.continueResult();
+  await complete.catch(() => {});
+  assert.equal(order[0], 'result read');
+  assert.equal(order.filter(item => item === 'completion').length, 1);
+  assert.equal(demo.stored.has('incident-coach:carried-result'), false);
+});
+
 const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
 
 test('a guided window that misses the incident on the scope step is explained at once; the learner chooses again', async () => {

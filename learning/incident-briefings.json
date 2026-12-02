@@ -144,14 +144,14 @@
       "severity": "SEV-2",
       "owner": "Edge Reliability",
       "environment": "Production · public API",
-      "observed_minutes_ago": [6, 9, 15],
+      "observed_minutes_ago": [4, 6, 8],
       "channels": ["monitoring", "pager", "incident"],
       "headline": "The public API is failing on several routes",
       "summary": "More requests are failing than usual. Counting errors alone can make busy routes look worst, and hide a smaller route that fails more often.",
       "impact": "Several customer journeys may be affected. The incident lead needs the routes ranked by failure count and failure rate before deciding who works on what.",
       "signals": [
         {"label": "SLO", "value": "The API is using up its error budget fast enough to page someone"},
-        {"label": "Scope", "value": "Several routes are adding to the alert"},
+        {"label": "Scope", "value": "More than one route is adding to the alert"},
         {"label": "Triage request", "value": "Rank the routes by failures and failure rate"}
       ]
     },
@@ -204,30 +204,30 @@
       "severity": "SEV-3",
       "owner": "Service Operations",
       "environment": "Production · service overview",
-      "observed_minutes_ago": [8, 12, 16],
+      "observed_minutes_ago": [4, 6, 8],
       "channels": ["monitoring", "incident", "support"],
       "headline": "A dashboard spike needs checking in the documents behind it",
       "summary": "The service overview shows a sharp spike in failures. Keep its time range and filters while you move from the chart to the raw events.",
       "impact": "The chart looks real, but nobody can act on it yet. One source document is needed before an engineering team can own the issue.",
       "signals": [
-        {"label": "Dashboard", "value": "A short, sharp spike in failures"},
+        {"label": "Dashboard", "value": "A sharp rise in failures"},
         {"label": "Evidence gap", "value": "No example source document attached yet"},
         {"label": "Triage request", "value": "Drill down without losing the time range and filters"}
       ]
     },
     "dashboard-panel-inspection": {
       "severity": "SEV-3",
-      "owner": "Observability Enablement",
-      "environment": "Production · executive service view",
-      "observed_minutes_ago": [11, 15, 20],
+      "owner": "Service Operations",
+      "environment": "Production · service health dashboard",
+      "observed_minutes_ago": [4, 5],
       "channels": ["support", "incident", "monitoring"],
-      "headline": "Two dashboard panels disagree",
-      "summary": "Two panels about service health seem to disagree. Check how each one is calculated and filtered before using either for an incident decision.",
-      "impact": "People are getting status updates that don't agree. The on-call engineer must show which panel answers the question, and why.",
+      "headline": "Two dashboard panels disagree about ${param.incident.service}",
+      "summary": "On the service health dashboard, Failed requests shows a sharp rise for ${param.incident.service}, but 5xx events over time shows no server errors. Check how each panel counts before using either for an incident decision.",
+      "impact": "People are getting status updates that don't agree. The on-call engineer must say whether ${param.incident.service} is failing, and show why the panels differ.",
       "signals": [
-        {"label": "Dashboard", "value": "Panels side by side show different health states"},
-        {"label": "Risk", "value": "The metrics may be based on different data"},
-        {"label": "Triage request", "value": "Inspect how each panel is calculated and filtered"}
+        {"label": "Dashboard", "value": "Failed requests is rising, and 5xx events over time shows none"},
+        {"label": "Risk", "value": "The two panels may count different things"},
+        {"label": "Triage request", "value": "Find out how each panel counts, and whether ${param.incident.service} is failing"}
       ]
     },
     "slow-dependency-trace": {
@@ -354,15 +354,15 @@
       "severity": "SEV-2",
       "owner": "${param.incident.label} Platform",
       "environment": "Production · ${param.incident.service}",
-      "observed_minutes_ago": [4, 7, 10],
+      "observed_minutes_ago": [0],
       "channels": ["monitoring", "pager", "incident"],
       "headline": "A ${param.incident.service} customer-failure alert is firing",
-      "summary": "A new alert fired for a ${param.incident.service} service you don't know well. Its reason suggests customers are affected, but check it against the current source events.",
-      "impact": "Customer ${param.incident.object} requests may be failing. Treat it as urgent only if the condition still holds and production events back up the alert's reason.",
+      "summary": "The alert rule “${param.incident.label} customer failures” has fired. It watches the ${param.incident.service} service, which you don't know well.",
+      "impact": "Customer ${param.incident.object} requests may be failing. Treat it as urgent only if the condition still holds and the events behind the alert back up its reason.",
       "signals": [
         {"label": "Rule", "value": "${param.incident.label} customer failures"},
         {"label": "Evaluation", "value": "The alert condition was met in the latest check"},
-        {"label": "Triage request", "value": "Set the priority and point to the source events"}
+        {"label": "Triage request", "value": "Decide whether customers are affected now, and point to the events that show it"}
       ]
     },
     "slow-payments": {

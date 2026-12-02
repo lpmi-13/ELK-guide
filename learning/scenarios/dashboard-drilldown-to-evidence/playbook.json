@@ -1,1 +1,74 @@
-{"schema_version":2,"id":"dashboard-drilldown-to-evidence-playbook","extends":"dashboard.json","variables":{"title":"Dashboard drilldown investigation","field":"service.name","field_label":"service","value":"${truth.finding}","panel":"Failures by service"},"goal_overrides":{"inspect":{"demonstration":{"narration":"I'll open the records behind the spike, with the same filter and window, to see what the failing requests share.","reasoning":"A spike is only a count. The records behind it show whether the failures share one route and one error, or are just noise.","evidence":"This record behind the spike is a ${truth.finding} request to ${truth.scope} that failed with ${param.incident.error_type}. It is in the same window and filter as the chart. ${truth.conclusion}","evidence_focus":{"kind":"document","fields":["service.name","url.path","error.type"],"open":true}}}}}
+{
+  "schema_version": 2,
+  "id": "dashboard-drilldown-to-evidence-playbook",
+  "extends": "dashboard.json",
+  "variables": {"title": "Dashboard drilldown investigation", "field": "service.name", "field_label": "service", "value": "${truth.finding}", "panel": "Failures by service"},
+  "overrides": {"demonstration_summary": {
+    "title": "Dashboard drilldown complete",
+    "checks": [
+      {"title": "Time range", "detail": "We started the dashboard's window just before the report."},
+      {"title": "The failing service", "detail": "We started from the failures and selected the service they came from."},
+      {"title": "Records behind the chart", "detail": "We opened the records behind the chart, and they showed the route and the error the failures shared."}
+    ],
+    "answer": {
+      "finding": "${truth.finding}",
+      "scope": "${truth.scope}",
+      "conclusion": "${truth.conclusion}",
+      "evidence": "Every failure in the window came from ${truth.finding}, and the records behind the chart show ${truth.scope} and ${param.incident.error_type}."
+    }
+  }},
+  "goal_overrides": {
+    "scope": {
+      "demonstration": {
+        "narration": "The problem was noticed at ${incident.noticed_clock}. I'll start the dashboard's window at ${incident.window_start_clock}, the five-minute mark before it. Every panel then covers that moment, without older traffic.",
+        "reasoning": "",
+        "evidence": "Every panel now starts at ${incident.window_start_clock}, so the report at ${incident.noticed_clock} is in view. Next, find which service the failures come from."
+      },
+      "drifts": [
+        {"action": ["filter_added", "panel_value_selected", "dashboard_control_changed"], "validators": [], "note": "You filtered the dashboard before setting its time window. This step is about choosing when to look."}
+      ],
+      "hints": [
+        "Start a little before the report. Too short a window can miss it, and a much longer one mixes older traffic into every panel.",
+        "Click the date box above the panels. Type a start date and time, then “to now”. It applies to every panel at once.",
+        "Start the window at ${incident.window_start_clock}: type “${incident.window_start_typed} to now”. Show me can do it for you."
+      ]
+    },
+    "isolate": {
+      "title": "Select the failing service",
+      "narration": "Start from the failures. Find the panel that splits failed requests by service, and click the service they come from, so every panel filters to it.",
+      "reasoning": "Which service is failing tells you which team owns the problem, so the service is the first split to read.",
+      "evidence": "Every panel now shows only the selected service.",
+      "demonstration": {
+        "narration": "I'll start from the failures. Failures by service splits them by the service that served them. I'll click the one they come from, so every panel filters to it.",
+        "reasoning": "Which service is failing tells you which team owns the problem, so the service is the first split to read. Clicking it in the chart filters every panel, without editing the dashboard.",
+        "evidence": "Failures by service lists only ${var.value}, so every failure in this window comes from it. Every panel now filters to ${var.value}. Next, check the records behind the chart."
+      },
+      "drifts": [
+        {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check Failures by service to see which service the failures come from."},
+        {"action": ["panel_value_selected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.value}"}], "note": "You selected ${action.value}. Check Failures by service to see which service the failures come from."}
+      ],
+      "hints": [
+        "Start from the failures, and find the panel that splits them by service.",
+        "Click a service's bar, or open its legend entry's menu and choose Filter for. Every panel then filters to it.",
+        "Select ${var.value}. Show me can point it out."
+      ]
+    },
+    "inspect": {
+      "narration": "A chart only counts. Open the records behind the panel you clicked, with the same filter and time, and see what the failing requests share.",
+      "reasoning": "The records behind a chart show whether its failures share a route and an error, which a count alone can't tell you.",
+      "evidence": "The records behind the chart show the route and the error of the failing requests.",
+      "demonstration": {
+        "narration": "I'll open the records behind the chart, with the same filter and window, to see what the failing requests share.",
+        "reasoning": "A spike is only a count. The records behind it show whether the failures share one route and one error.",
+        "evidence": "The highlighted fields show a failed ${truth.finding} request to ${truth.scope}, with the error ${param.incident.error_type}. It is in the same window and filter as the chart. ${truth.conclusion}",
+        "evidence_focus": {"kind": "document", "fields": ["service.name", "url.path", "error.type"], "open": true}
+      },
+      "reference_action": {"command": "view_panel_underlying_data", "target": "kibana.panel_menu", "arguments": {"panel": "${var.panel}", "earned_filter": {"field": "${var.field}", "value": "${var.value}"}}},
+      "hints": [
+        "Check the chart against the records it counts.",
+        "Hover the panel, open its menu and choose Explore in Discover. It opens the records with the same filter and time.",
+        "Open the records behind Failures by service. Show me can do it for you."
+      ]
+    }
+  }
+}

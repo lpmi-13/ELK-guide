@@ -264,7 +264,8 @@ if (coachParameterNames.some(name => handoffParameters.has(name))) {
   const builtInServer = `${location.origin}/incident-coach/learning`;
   const allowedServers = new Set([builtInServer, 'http://localhost:8091', 'http://127.0.0.1:8091']);
   if (Object.values(config).every(Boolean) && allowedServers.has(config.server.replace(/\/$/, ''))) {
-    sessionStorage.setItem(activeSessionKey, JSON.stringify(config));
+    // `home` is the page the run opened on, so a step can bring back a learner who wandered off it.
+    sessionStorage.setItem(activeSessionKey, JSON.stringify({...config, home: `${launchUrl.pathname}${launchUrl.hash}`}));
     // A valid coach session is auto-starting: mask Kibana's boot until the briefing.
     showCoachBootOverlay();
   }

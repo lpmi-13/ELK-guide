@@ -1,1 +1,73 @@
-{"schema_version":2,"id":"active-alert-triage-playbook","extends":"alerts.json","variables":{"alert":"${param.incident.label} customer failures"}}
+{
+  "schema_version": 2,
+  "id": "active-alert-triage-playbook",
+  "extends": "alerts.json",
+  "variables": {"alert": "${param.incident.label} customer failures"},
+  "overrides": {"demonstration_summary": {
+    "title": "Alert triage complete",
+    "checks": [
+      {"title": "The alert", "detail": "We opened the alert the page named, and saw its status."},
+      {"title": "Its reason", "detail": "We read its reason, to see what crossed the threshold and whether the condition still held."},
+      {"title": "The events behind it", "detail": "We opened the documents its rule matched, and they showed real customer failures."}
+    ],
+    "answer": {
+      "finding": "${truth.finding}",
+      "scope": "${truth.scope}",
+      "conclusion": "${truth.conclusion}",
+      "evidence": "The alert and the documents its rule matched show that it is ${truth.finding}, with ${truth.scope}."
+    }
+  }},
+  "goal_overrides": {
+    "scope": {
+      "title": "Open the alert from the page",
+      "concept": "An alert's status only means something together with its rule's reason and the time it ran.",
+      "narration": "The page named the alert rule that fired. Find that rule's alert in the Alerts table and open it.",
+      "reasoning": "The Alerts table lists alerts from every rule. Starting from the one the page named keeps the others out of the decision.",
+      "evidence": "The alert's details show its rule, its status and its reason.",
+      "demonstration": {
+        "narration": "The page came from the rule ${var.alert}. I'll open that rule's alert, so we can read what it found before judging its impact.",
+        "reasoning": "The Alerts table lists alerts from every rule and time. Opening the one the page named keeps the others out of the decision.",
+        "evidence": "The highlighted title and status show this is ${var.alert}, and that it is still active. Its Reason says what crossed the threshold. Status alone doesn't yet prove that customers are affected."
+      },
+      "hints": [
+        "Start from the alert the page named.",
+        "In the Alerts table, the Rule column names each alert's rule. The icon at the start of a row opens that alert.",
+        "Open ${var.alert}. Show me can do it for you."
+      ],
+      "drifts": [
+        {"action": ["alert_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened ${action.value}. That alert comes from a different rule, not the one the page named."}
+      ]
+    },
+    "isolate": {
+      "reference_action": {"command": "inspect_alert_reason", "target": "kibana.alert_reason", "arguments": {"value": "${var.alert}"}},
+      "concept": "Status says whether the rule's condition still holds. The Reason says what crossed the threshold.",
+      "narration": "A rule that fired once may have recovered since. Open the alert's details page and read its status and its Reason.",
+      "reasoning": "A fired rule doesn't always mean a current customer problem. Its status and Reason show whether the condition still holds, and what crossed the threshold.",
+      "evidence": "The status and the Reason show whether the condition still holds, and what crossed the threshold.",
+      "hints": [
+        "Check whether the alert's condition still holds, and what set it off.",
+        "In the alert's flyout, Alert details opens its page, with its status, Reason and recent history.",
+        "Open the alert's details page. Show me can do it for you."
+      ]
+    },
+    "inspect": {
+      "reference_action": {"command": "navigate_from_alert_to_source", "target": "kibana.alert_source_link", "arguments": {"value": "${var.alert}"}},
+      "title": "Open the events behind the alert",
+      "concept": "An alert is built from other data. Triage checks that data too: the events, traces or metrics behind the alert.",
+      "narration": "Check the alert against the events its rule counted. From the alert's details page, open the documents its rule matched in Discover.",
+      "reasoning": "The alert's title and reason are claims about data. The events behind them show whether customers are really affected.",
+      "evidence": "The documents the rule matched show what kind of failure set off the alert.",
+      "demonstration": {
+        "narration": "I'll use View in Discover to open the documents the rule matched. Real events should back up the alert's claim that customers are affected.",
+        "reasoning": "An alert is built from other data. Following it to that data tests its condition against real events, not just the alert's title.",
+        "evidence": "The highlighted fields of this document show a failed request to the ${param.incident.service} service on ${param.incident.path}. Discover opened with the rule's own query as a filter (Rule query DSL), so every document listed is one the rule counted. ${truth.conclusion}",
+        "evidence_focus": {"kind": "document", "fields": ["service.name", "url.path", "event.outcome"], "open": true}
+      },
+      "hints": [
+        "Don't judge the alert from its title alone. Look at the events its rule counted.",
+        "On the alert's details page, View in Discover opens the documents its rule matched.",
+        "Open View in Discover. Show me can do it for you."
+      ]
+    }
+  }
+}

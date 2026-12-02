@@ -229,6 +229,48 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AlertRuleTests(unittest.TestCase):
+    """Kibana keeps alert rules as "multiple-isolated" saved objects: a rule id is unique across every
+    Space (verified 9.5.2, a second Space gets 409 and then 404). An earlier run's Space keeps its rule
+    for COMPLETED_RETENTION_SECONDS, so a demonstration followed at once by guided practice of the alert
+    pack must not reuse the id."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.controller = load_module("scenario_controller_alert_rules", ROOT / "scenario-controller/controller.py")
+
+    def manifest(self, run_id):
+        template = json.loads((ROOT / "learning/scenarios/active-alert-triage/scenario.json").read_text())
+        manifest = self.controller.materialize(template, 4, run_id=run_id)
+        manifest["space_id"] = f"lab-{run_id[-12:]}"
+        return manifest
+
+    def create(self, manifest, answers):
+        calls = []
+        def kibana(path, method="GET", *args, **kwargs):
+            calls.append((method, path))
+            return answers[method]
+        resource = manifest["scenario"]["provisioning"]["managed_resources"][0]
+        with patch.object(self.controller, "kibana_json", side_effect=kibana):
+            return self.controller.create_alert_rule(manifest, resource), calls
+
+    def test_each_run_names_its_rule_and_waits_for_that_rule(self):
+        first, second = self.manifest("run-000000000001"), self.manifest("run-000000000002")
+        (made, calls), (other, _calls) = self.create(first, {"POST": (200, {})}), self.create(second, {"POST": (200, {})})
+        self.assertNotEqual(made["id"], other["id"])
+        self.assertEqual(calls, [("POST", f"/s/{first['space_id']}/api/alerting/rule/{made['id']}")])
+        ready = next(item for item in first["scenario"]["provisioning"]["readiness_validators"] if item["kind"] == "kibana_rule_ready")
+        self.assertEqual(self.controller._substitute(ready["path"], first), f"/s/{first['space_id']}/api/alerting/rule/{made['id']}")
+
+    def test_a_rule_id_held_by_another_space_fails_the_run_at_once(self):
+        manifest = self.manifest("run-000000000003")
+        with self.assertRaisesRegex(RuntimeError, "409"):
+            self.create(manifest, {"POST": (409, {"error": "Conflict"}), "GET": (404, {})})
+        # Provisioning that runs again finds its own rule in its own Space.
+        made, calls = self.create(manifest, {"POST": (409, {"error": "Conflict"}), "GET": (200, {})})
+        self.assertEqual([method for method, _path in calls], ["POST", "GET"])
+
+
 class BackgroundRequestTests(unittest.TestCase):
     """A run's ordinary background traffic reaches hours before its own seeded hour and hours after it
     was created, so a wide window shows a system that was already running and an investigation picked

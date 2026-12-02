@@ -24,6 +24,7 @@ export class LearnerTab {
     this.page = null;
     this.run = null;
     this.commands = new Map();
+    this.learnerActions = new Set();
     this.current = null;
     this.messages = [];
     this.lastState = null;
@@ -149,14 +150,28 @@ export class LearnerTab {
       const message = event.message;
       this.messages.push(message);
       if (message.message_type === 'command') await this.startCommand(message);
-      if (message.message_type === 'action_result' && this.current && message.evaluation) this.current.results.push(message.evaluation);
+      if (message.message_type === 'action_result' && this.current && message.evaluation) {
+        this.current.results.push(message.evaluation);
+        // A learner who paused a demonstration and did its step themselves completed it: the coach moves on
+        // without acting, so that step has no pointer or result card to judge.
+        if (this.learnerActions.has(message.action?.sequence) && message.evaluation.goals_progressed?.includes(this.current.message.step_id)) {
+          this.current.learnerDid = true;
+        }
+      }
       return;
     }
+    if (event.kind === 'ws_out' && event.message?.message_type === 'action' && event.message.actor === 'learner') this.learnerActions.add(event.message.sequence);
     if (!this.current) return;
     if ((event.kind === 'click' || event.kind === 'input' || event.kind === 'enter') && event.target && !event.target.inCoach) {
       this.current[event.kind === 'click' ? 'clicks' : 'inputs'].push({subject: event.target.subject, text: event.target.text, value: event.value, trusted: event.trusted, path: event.path});
     }
-    if (event.kind === 'pointer_click') this.current.pointerClicks.push({subject: event.target?.subject, text: event.target?.text});
+    if (event.kind === 'pointer_click') {
+      this.current.pointerClicks.push({subject: event.target?.subject, text: event.target?.text});
+      // The coach's own cursor showed this click, so the pointer was on screen, even when the whole move
+      // fell between two polls (a gremlin action can take longer than the coach's point and click).
+      this.current.cursorSeen = true;
+      if (event.inside === false) this.current.cursorOutside = true;
+    }
   }
 
   async startCommand(message) {
@@ -185,6 +200,10 @@ export class LearnerTab {
     const {message} = command;
     const step = `${message.step_id} (${message.type})`;
     if (!command.coachActs || ANSWER_COMMANDS.has(message.type)) return;
+    if (command.learnerDid && !command.pointerClicks.length && !command.resultSeen) {
+      this.record.note(`${step}: the learner did this step themselves while the demonstration was paused, so the coach moved on without acting`);
+      return;
+    }
     const reading = READ_STEPS.some(test => test(command));
     if (!reading && !command.clicks.length && !command.inputs.length && !command.pointerClicks.length) {
       this.record.fail('no_visible_action', `${step}: the coach reported the step without a visible click or keystroke in Kibana`);
@@ -192,6 +211,9 @@ export class LearnerTab {
     if (!command.cursorSeen) this.record.fail('no_pointer', `${step}: no pointer was shown while the coach acted`);
     if (command.cursorOutside) this.record.fail('pointer_outside_viewport', `${step}: the pointer went outside the viewport`);
     if (!command.resultSeen) this.record.fail('no_result_card', `${step}: no result card explained what the action showed`);
+    // The rings arrive a beat after the card settles. The drivers wait for a card to be checked before
+    // Continue, but a gremlin's own Advance can close it sooner: that card was never there to be read.
+    else if (!command.rings && !command.resultChecked) this.record.note(`${step}: the result card closed before it was read, so its rings weren't checked`);
     else if (!command.rings) this.record.fail('result_rings_nothing', `${step}: the result card ringed nothing on the page`);
     for (const problem of command.resultChecks || []) this.record.fail('result_not_on_screen', `${step}: ${problem}`);
     if (command.apps.size > 1 && !command.resultOnDestination) this.record.fail('pivot_result_not_on_destination', `${step}: the step changed pages but its result was not explained on the destination page`);
@@ -209,7 +231,12 @@ export class LearnerTab {
       await this.record.event({kind: 'coach', step: command?.message.step_id || null, url: state.page.url, eyebrow: state.eyebrow, headline: state.headline,
         detail: state.detail, choices: state.choices, status: state.status, cursor: state.cursor, spotlight: state.spotlight, rings: state.rings, panel: state.panel});
     }
-    if (state.status?.error && state.status.text && !this.expectErrors) this.record.fail('coach_error', `the coach reported an error: ${state.status.text}`);
+    const retryAfterLeaving = this.leftDuringAction && Date.now() - this.leftDuringAction < 20000 && /needs another attempt/i.test(state.status?.text || '');
+    if (state.status?.error && state.status.text && !this.expectErrors && !retryAfterLeaving) this.record.fail('coach_error', `the coach reported an error: ${state.status.text}`);
+    else if (retryAfterLeaving && !this.notedRetry) {
+      this.notedRetry = true;
+      this.record.note('the coach asked to try its step again after the page was left while it acted');
+    }
     if (command) {
       command.apps.add(appOf(state.page.url));
       if (state.cursor) {
@@ -220,9 +247,11 @@ export class LearnerTab {
     // A result card belongs to the step it names: a step that opened another page tells its result there,
     // after the next step's command has already arrived.
     const owner = [...this.commands.values()].reverse().find(item => state.objective && item.message.step_title === state.objective) || command;
+    const resultShown = state.stage?.includes('result') && state.buttons.advance?.text === 'Continue';
+    this.resultOwner = owner && resultShown ? owner : null;
     if (owner) {
       const command = owner;
-      if (state.stage?.includes('result') && state.buttons.advance?.text === 'Continue') {
+      if (resultShown) {
         if (!command.resultSeen) {
           command.resultSeen = true;
           command.resultAt = Date.now();
@@ -263,8 +292,9 @@ export class LearnerTab {
   }
 
   // A result card that is up but not yet read and checked (the drivers wait for it before Continue).
+  // Only the card on screen counts: one a gremlin's own Advance closed within a moment can't be checked.
   resultPending() {
-    return [...this.commands.values()].some(item => item.resultSeen && !item.resultChecked);
+    return Boolean(this.resultOwner && this.resultOwner.resultSeen && !this.resultOwner.resultChecked);
   }
 
   // The card must stay off the control in use, the rings, a flyout and Kibana's notices.
@@ -317,6 +347,25 @@ export class LearnerTab {
 
   async click(selector, label, timeout = 10000) {
     const target = this.coach(selector);
+    // The coach's own briefing, reopened from Incident info, is a dialog over the card: a learner returns
+    // to the investigation (its one button, "Return to …") before using the card.
+    const briefing = this.page.locator('dialog.incident-briefing[open] .briefing-begin').first();
+    if (!selector.includes('briefing') && await briefing.isVisible().catch(() => false)) {
+      await briefing.click({timeout});
+      await this.record.event({kind: 'audit_click', control: 'Return (close the reopened briefing)'});
+      await sleep(400);
+    }
+    // A Kibana dialog the learner left open (the alerts table's Fields, Discover's Save) covers the coach
+    // as well, and a learner closes it before using the coach. Use its close button; Escape otherwise,
+    // more than once, since a list open inside the dialog (Save's Tags) takes the first Escape.
+    const covered = async () => this.page.locator('.euiModal').first().isVisible().catch(() => false);
+    for (let attempt = 0; attempt < 3 && await covered(); attempt += 1) {
+      const close = this.page.locator(".euiModal [data-test-subj='euiModalCloseButton'], .euiModal .euiModal__closeIcon, .euiModal [aria-label='Closes this modal window']").first();
+      const closed = attempt === 0 && await close.click({timeout: 2000}).then(() => true, () => false);
+      if (!closed) await this.page.keyboard.press('Escape');
+      await this.record.event({kind: 'audit_click', control: closed ? 'Close (a Kibana dialog)' : 'Escape (close a Kibana dialog)'});
+      await sleep(400);
+    }
     await target.click({timeout});
     await this.record.event({kind: 'audit_click', control: label || selector});
   }

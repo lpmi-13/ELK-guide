@@ -31,6 +31,8 @@ def load_module(name, path):
 controller = load_module("prepared_runs_controller", ROOT / "scenario-controller/controller.py")
 server = load_module("prepared_runs_server", ROOT / "learning-service/server.py")
 server.LEARNING_DIR = ROOT / "learning"
+# Launcher scenarios whose run writes something other runs can see: the alert pack's managed rule.
+WRITES_SHARED = {"active-alert-triage"}
 
 
 class FakeController:
@@ -162,7 +164,8 @@ class PreparedRunTests(unittest.TestCase):
     def test_only_scenarios_that_write_nothing_shared_are_prepared_ahead(self):
         catalog = json.loads((ROOT / "learning/catalog.json").read_text())
         for entry in catalog["scenarios"]:
-            if entry.get("track") == "mvp":
+            # Every scenario the launcher lists is prepared ahead unless it writes something shared.
+            if entry.get("track") == "mvp" and entry["id"] not in WRITES_SHARED:
                 self.assertTrue(server.preparable(entry["id"]), entry["id"])
         # A live fault (slow-payments) or a managed alert rule (active-alert-triage) touches other runs.
         for scenario in ("slow-payments", "active-alert-triage", "no-such-scenario"):

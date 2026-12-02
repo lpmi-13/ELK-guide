@@ -894,6 +894,13 @@ def apply_reference(state, goal, session):
     return state
 
 
+# Steps that open Discover through another page's link: an alert's View in Discover (it carries the
+# rule's query as a "Rule query DSL" filter) and a panel's Explore in Discover (the panel's filters). The
+# page they open holds that link's search, not one the earlier steps built, so their result card has no
+# earned search to check or put back (putting one back would drop the link's own filter).
+OPENS_LINKED_SEARCH = {"navigate_from_alert_to_source", "view_panel_underlying_data", "navigate_from_metrics_to_logs"}
+
+
 def expected_search(session, goal):
     """The search a step's reference action leaves: what the earlier steps established, with the step's
     own query or pill applied."""
@@ -1019,7 +1026,7 @@ def next_command(session, *, reconnect=False):
         # A demonstration can be interrupted by learner changes while its card is up. Give the
         # browser the same earned search as Guided so it can restore the view before acting.
         command["restore_state"] = restore_state(session)
-        if command_type not in {"request_diagnosis", "request_answer"}:
+        if command_type not in {"request_diagnosis", "request_answer"} | OPENS_LINKED_SEARCH:
             # A learner can also change the search while the coach acts. Check the state the action
             # should leave before its result card claims that evidence is on screen.
             command["result_state"] = expected_search(session, step)

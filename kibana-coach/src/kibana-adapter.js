@@ -370,6 +370,11 @@ class KibanaAdapter {
     this.readBeat = readBeat;
     this.holdAction = holdAction;
     try {
+      // A step acts on the run's own page: a learner who wandered off it is taken back first. Only a step
+      // (with its command id), not the coach's own repairs, which act on the page the learner is on.
+      if (command.command_id) {
+        for (const application of globalThis.KibanaApplicationAdapters || []) await application.returnHome?.(command, this, coach, signal);
+      }
       const applicationAdapter = (globalThis.KibanaApplicationAdapters || []).find(item => item.commands.has(command.type));
       if (applicationAdapter) return await applicationAdapter.perform(command, this, coach, {timingScale, signal});
       // add_filter drives the Add-filter popover and resolves its own targets, so it must not
@@ -393,6 +398,9 @@ class KibanaAdapter {
     const informationOnly = !activate && !showClick;
     // Caption the action before that scroll, so the card says what is happening while the list moves.
     if (!informationOnly && activity) coach.showTarget(null, activity);
+    // Kibana can replace a control between finding it and pointing at it (a learner's click closes the
+    // date box, and its input goes): find the live one first.
+    if (target?.isConnected === false && targetName) target = await this.waitFor(targetName, 3000, signal);
     await coach.cursor.reveal(target, {timingScale, signal});
     // The card moves out of the way (and its text changes) first; the control lights up and the cursor
     // sets off only once it has settled, so two things never move at once.

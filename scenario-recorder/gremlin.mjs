@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Seeded, learner-surface exploration of a fresh Discover run in each mode.
+// Seeded, learner-surface exploration of a fresh run in each mode, on the Kibana pages the
+// scenario's own route visits (Discover, Alerts, dashboards or APM).
 // The actions below use Playwright's real mouse and keyboard. They do not call
 // the coach adapter, write to its socket, or use the scenario's reference answer.
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
@@ -34,6 +35,21 @@ export function random(seed) {
 }
 
 function choose(rng, items) { return items[Math.floor(rng() * items.length)]; }
+
+// Coach commands that carry an investigation from its starting app into Discover: an alert's View in
+// Discover, and a dashboard panel's Explore in Discover.
+const TO_DISCOVER = new Set(['navigate_from_alert_to_source', 'view_panel_underlying_data']);
+
+// The Kibana apps (the /app/<name> part of the URL) a scenario's own route visits: the app it opens in,
+// and Discover when one of its steps pivots there, through Kibana's locator redirect (/app/r?l=...).
+// Leaving them is a navigation the runner recovers from.
+export function routeApps(scenario, playbook, template) {
+  const start = appOf(scenario.starting_view?.path || '') || 'discover';
+  const commands = (template?.goals || []).map(goal =>
+    (playbook?.goal_overrides?.[goal.id]?.reference_action || goal.reference_action || {}).command);
+  for (const insert of playbook?.goal_inserts || []) commands.push(insert.goal?.reference_action?.command);
+  return [...new Set([start, ...(commands.some(command => TO_DISCOVER.has(command)) ? ['r', 'discover'] : [])])];
+}
 
 export function parseArgs(argv) {
   const options = {scenario: 'http-error-regression', modes: [], seed: 1, episode: 0, episodes: 1, actions: 8,
@@ -78,7 +94,7 @@ async function visible(locator) { return await locator.first().isVisible().catch
 
 // Collect actual visible targets, including controls that are not part of a scripted
 // investigation. Coordinates and the element at each point are saved for replay.
-export function surfaceCandidates() {
+export function surfaceCandidates(routeApps = ['discover']) {
   const result = [];
   const seen = new Set();
   const viewport = {width: innerWidth, height: innerHeight};
@@ -129,7 +145,8 @@ export function surfaceCandidates() {
     for (const element of [...region.querySelectorAll('button, a, [role="button"]')].slice(0, 30)) add('page_chrome', element);
   }
   for (const element of document.querySelectorAll('a[href*="/app/"]')) {
-    if (!/\/app\/(?!discover(?:[/?#]|$))/.test(element.href)) continue;
+    const app = (element.href.match(/\/app\/([^/?#]+)/) || [])[1];
+    if (!app || routeApps.includes(app)) continue;
     add('navigation', element);
   }
   const root = document.querySelector('#adaptive-incident-coach')?.shadowRoot;
@@ -199,9 +216,9 @@ async function perform(tab, action) {
     let alreadyClicked = 0;
     action.clicks ||= [];
     if (!action.clicks.length) {
-      let links = (await evaluate(page, surfaceCandidates)).filter(item => item.category === 'navigation');
+      let links = (await evaluate(page, surfaceCandidates, tab.routeApps)).filter(item => item.category === 'navigation');
       if (!links.length) {
-        const toggle = (await evaluate(page, surfaceCandidates)).find(item => item.category === 'page_chrome' && item.point.x < 60 && item.point.y < 100);
+        const toggle = (await evaluate(page, surfaceCandidates, tab.routeApps)).find(item => item.category === 'page_chrome' && item.point.x < 60 && item.point.y < 100);
         if (!toggle) throw new Error('the Kibana navigation menu was not visible');
         action.clicks.push(toggle);
         toggle.actualTarget = (await evaluate(page, surfaceContext, toggle.point)).atPoint;
@@ -209,7 +226,7 @@ async function perform(tab, action) {
         await tab.record.event({kind: 'navigation_click', click: toggle});
         alreadyClicked = 1;
         await sleep(350);
-        links = (await evaluate(page, surfaceCandidates)).filter(item => item.category === 'navigation');
+        links = (await evaluate(page, surfaceCandidates, tab.routeApps)).filter(item => item.category === 'navigation');
       }
       if (!links.length) throw new Error('the Kibana navigation menu offered no visible app link');
       action.clicks.push(links.find(item => /dashboard/i.test(`${item.target?.text} ${item.target?.href}`)) || choose(tab.rng, links));
@@ -288,11 +305,15 @@ async function launcherAvailable(tab) {
 async function recoverNavigation(tab, entry, deadline) {
   const from = entry.before.url;
   const to = tab.page.url();
+  // A demonstration step the coach was acting on when the page went is reported again as "needs another
+  // attempt" (Try again): the coach's designed answer to the learner leaving, not a fault of its own.
+  // A demonstration moves on by itself, so it may have started acting since the action's snapshot.
+  if (tab.current?.message.mode === 'demonstration') tab.leftDuringAction = Date.now();
   await tab.record.event({kind: 'navigation', from, to, action: entry.action});
   let backError = null;
   try {
     await tab.page.goBack({waitUntil: 'domcontentloaded', timeout: 15000});
-    let state = await tab.waitFor(current => appOf(current.page.url) === 'discover' && current.panelVisible,
+    let state = await tab.waitFor(current => tab.inRoute(current.page.url) && current.panelVisible,
       {timeout: Math.min(20000, Math.max(1000, deadline - Date.now())), label: 'the investigation after Back'});
     entry.recovery = {outcome: 'returned_to_investigation', url: state.page.url, step: tab.current?.message.step_id || null};
     await tab.record.event({kind: 'navigation_recovery', ...entry.recovery});
@@ -300,7 +321,7 @@ async function recoverNavigation(tab, entry, deadline) {
   } catch (error) { backError = error.message.split('\n')[0]; }
   // A reload is a learner-visible way to restore a coach that did not reconnect
   // immediately after browser Back. Record both attempts for a failing replay.
-  if (appOf(tab.page.url()) === 'discover') {
+  if (tab.inRoute(tab.page.url())) {
     try {
       await tab.page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
       const state = await tab.waitFor(current => current.panelVisible,
@@ -313,7 +334,7 @@ async function recoverNavigation(tab, entry, deadline) {
   const canRestart = await launcherAvailable(tab);
   entry.recovery = {outcome: canRestart ? 'restart_available' : 'unrecoverable_navigation', url: tab.page.url(), backError};
   await tab.record.event({kind: 'navigation_recovery', ...entry.recovery});
-  if (!canRestart) tab.record.fail('unrecoverable_navigation', `leaving Discover lost the investigation and no restart route was visible: ${backError}`);
+  if (!canRestart) tab.record.fail('unrecoverable_navigation', `leaving the scenario's pages lost the investigation and no restart route was visible: ${backError}`);
   else tab.record.note(`navigation lost the current investigation; the launcher still offers Start (${to})`);
   return {kind: entry.recovery.outcome};
 }
@@ -327,9 +348,9 @@ async function resolveNavigationPrompt(tab, entry, deadline) {
   await modal.getByRole('button', {name: label, exact: true}).click({timeout: 5000});
   entry.prompt = {kind: 'unsaved_changes', choice: label};
   await tab.record.event({kind: 'navigation_prompt', ...entry.prompt});
-  const state = await tab.waitFor(async current => appOf(current.page.url) !== 'discover' ||
+  const state = await tab.waitFor(async current => !tab.inRoute(current.page.url) ||
     !await modal.isVisible().catch(() => false), {timeout: Math.min(15000, Math.max(1000, deadline - Date.now())), label: 'the navigation prompt to close'});
-  if (appOf(state.page.url) !== 'discover') return recoverNavigation(tab, entry, deadline);
+  if (!tab.inRoute(state.page.url)) return recoverNavigation(tab, entry, deadline);
   entry.recovery = {outcome: 'navigation_cancelled_returned', url: state.page.url, step: tab.current?.message.step_id || null};
   await tab.record.event({kind: 'navigation_recovery', ...entry.recovery});
   return {kind: 'continue'};
@@ -343,10 +364,10 @@ async function explore(tab, spec, deadline, actions) {
   for (let index = 0; index < count && Date.now() < deadline; index += 1) {
     const before = await tab.poll();
     if (before.debrief) break;
-    if (appOf(before.page.url) !== 'discover') throw new Error(`the investigation was not in Discover before action ${index}: ${before.page.url}`);
+    if (!tab.inRoute(before.page.url)) throw new Error(`the investigation was not on its own pages (${tab.routeApps.join(', ')}) before action ${index}: ${before.page.url}`);
     const available = spec.replayActions ? null : await candidates(tab, before);
     const weighted = available?.flatMap(item => Array(item.weight).fill(item));
-    const surface = !spec.replayActions && spec.scope === 'expanded' ? await evaluate(tab.page, surfaceCandidates) : [];
+    const surface = !spec.replayActions && spec.scope === 'expanded' ? await evaluate(tab.page, surfaceCandidates, tab.routeApps) : [];
     const stop = surface.find(item => item.kind === 'stop');
     const extra = spec.scope === 'expanded' && (spec.stopAt === index ? stop : spec.navigateAt === index ? {kind: 'navigate', category: 'navigation'}
       : tab.rng() < .75 ? chooseExpanded(tab, surface, index) : null);
@@ -379,7 +400,7 @@ async function explore(tab, spec, deadline, actions) {
     }
     const prompted = await resolveNavigationPrompt(tab, entry, deadline);
     if (prompted && prompted.kind !== 'continue') return prompted;
-    if (appOf(after.page.url) !== 'discover') {
+    if (!tab.inRoute(after.page.url)) {
       const recovered = await recoverNavigation(tab, entry, deadline);
       if (recovered.kind !== 'continue') return recovered;
     }
@@ -490,6 +511,8 @@ async function runEpisode(browser, spec, root) {
   }));
   await context.tracing.start({screenshots: true, snapshots: true});
   const tab = new LearnerTab(context, record, spec);
+  tab.routeApps = spec.routeApps;
+  tab.inRoute = url => spec.routeApps.includes(appOf(url));
   tab.rng = random((spec.seed + Math.imul(spec.episode + 1, 0x9e3779b9) + MODES.indexOf(spec.mode)) >>> 0);
   tab.recoveryChoices = [];
   let deadline = 0;
@@ -566,8 +589,12 @@ async function main() {
   const entry = catalog.scenarios.find(item => item.id === options.scenario);
   if (!entry) throw new Error(`${options.scenario} is not available in the launcher`);
   const {readFileSync} = await import('node:fs');
-  const pack = JSON.parse(readFileSync(path.join(config.repo, 'learning', 'catalog.json'), 'utf8')).scenarios.find(item => item.id === options.scenario);
-  if (pack?.surface !== 'discover') throw new Error('the MVP gremlin runner supports Discover scenarios only');
+  const read = file => JSON.parse(readFileSync(path.join(config.repo, 'learning', file), 'utf8'));
+  const pack = read('catalog.json').scenarios.find(item => item.id === options.scenario);
+  const scenario = read(path.join(pack.pack, 'scenario.json'));
+  const playbook = read(path.join(pack.pack, scenario.playbook));
+  const template = playbook.extends ? read(path.join('templates', 'playbooks', playbook.extends)) : playbook;
+  options.routeApps = routeApps(scenario, playbook, template);
   const root = path.resolve(options.out || path.join(config.repo, 'recordings', 'gremlin', new Date().toISOString().replace(/[:.]/g, '-')));
   await mkdir(root, {recursive: true});
   const {chromium} = playwright();

@@ -142,6 +142,8 @@ function startIncidentCoach() {
   const carriedResultKey = 'incident-coach:carried-result';
   let carriedResult = null;
   let heldCommand = null;
+  // Set while a carried result plays before the debrief (see onComplete).
+  let finishingCarried = false;
   const demonstrationSlowdown = 3;
   const demonstrationTimingScale = 10 * demonstrationSlowdown;
   const completedActionHoldMs = 1000;
@@ -420,24 +422,27 @@ function startIncidentCoach() {
   function searchDiffersFrom(state) {
     if (!state || !adapter.readDiscoverUrlState?.()) return false;
     const view = adapter.currentView() || {};
-    // The URL restore below handles Discover's KQL editor; ES|QL has a separate Monaco editor.
-    if (view.language === 'esql') return false;
+    const time = state.time || state.baseline_time || {};
+    const sameTime = (!time.from || view.time_from === time.from) && (!time.to || view.time_to === time.to);
+    // The URL restore below handles Discover's KQL editor; ES|QL has a separate Monaco editor, whose query
+    // stays as it is. Its window is still the incident's: a gremlin run chose the last minute before Show
+    // me, and the ranking it then ran over one minute couldn't complete the step.
+    if (view.language === 'esql') return !sameTime;
     const pills = (view.filters || []).filter(filter => !filter.disabled);
     const same = filter => pills.some(pill => String(pill.field || '').replace(/\.(keyword|text)$/, '') === filter.field
       && Boolean(pill.negate) === Boolean(filter.negate)
       && JSON.stringify(Array.isArray(pill.value) ? pill.value.map(String).sort() : String(pill.type === 'exists' ? 'exists' : pill.value ?? ''))
         === JSON.stringify(Array.isArray(filter.value) ? filter.value.map(String).sort() : String(filter.value ?? '')));
     const expected = state.filters || [];
-    const time = state.time || state.baseline_time || {};
-    return !((view.query || '').trim() === (state.query || '').trim() && pills.length === expected.length && expected.every(same)
-      && (!time.from || view.time_from === time.from) && (!time.to || view.time_to === time.to));
+    return !((view.query || '').trim() === (state.query || '').trim() && pills.length === expected.length && expected.every(same) && sameTime);
   }
 
   async function restoreSearch(state, signal) {
     coach.showTarget(null, 'Putting the investigation search back so the evidence is visible…');
     adapter.performing = true;
     try {
-      adapter.restoreDiscoverState(state, {includeTime: true});
+      const esql = (adapter.currentView() || {}).language === 'esql';
+      adapter.restoreDiscoverState(state, esql ? {timeOnly: true} : {includeTime: true});
       await adapter.resultsSettled(signal, {grace: 1200});
     } finally {
       adapter.performing = false;
@@ -933,7 +938,16 @@ function startIncidentCoach() {
     // The session is finished: after the last guided step, or on reconnecting (a reload) once any mode has
     // its feedback. The debrief opens once per page; Review feedback brings it back after it is closed.
     client.onComplete = async () => {
-      if (debriefShown) return;
+      // A last step that opens another page reports before it goes: the page it opens gets "complete" again
+      // when the coach reconnects there, and shows the step's result before the debrief.
+      if (debriefShown || finishingCarried || leavingPage) return;
+      // The last step opened this page (a guided Show me that followed View in Discover): say what it shows
+      // here before the debrief, as a last step that stays on one page does.
+      if (carriedResult) {
+        finishingCarried = true;
+        try { await playCarriedResult(); } finally { finishingCarried = false; }
+        if (debriefShown) return;
+      }
       investigationFinished = true;
       debriefShown = true;
       stepClock.stop();

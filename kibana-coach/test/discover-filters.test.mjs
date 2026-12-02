@@ -6,7 +6,9 @@ import test from 'node:test';
 
 const visible = () => [{}];
 
-function loadDiscover(document) {
+function loadDiscover(page) {
+  // A page with nothing a test doesn't set: no Inspector open, no collapsed table.
+  const document = {querySelector: () => null, querySelectorAll: () => [], ...page};
   const source = fs.readFileSync(new URL('../src/adapters/discover.js', import.meta.url), 'utf8');
   globalThis.KibanaApplicationAdapters = [];
   return new Function('document', 'location', `${source}\nreturn globalThis.KibanaApplicationAdapters.find(item => item.name === 'discover');`)(document, {href: '', pathname: '/app/discover'});
@@ -157,4 +159,68 @@ test('Show me reopens Available fields before previewing a field hidden by its a
   assert.deepEqual(host.pointed.map(move => move.target), [header, preview]);
   assert.equal(host.pointed[0].options.activate, true);
   assert.equal(result.type, 'field_statistics_opened');
+});
+
+// A gremlin reloaded the page after the coach switched to ES|QL but before the step was confirmed: the
+// step came again, waited for a language button ES|QL mode doesn't show, and failed at every Try again.
+test('a switch to ES|QL on a page already in ES|QL mode shows the editor and completes', async () => {
+  const editor = {subject: 'ESQLEditor'};
+  const discover = loadDiscover({querySelector: selector => (selector === "[data-test-subj='ESQLEditor']" ? editor : null)});
+  const host = makeHost({waitFor: async () => { throw new Error('the language button is not on the page'); }});
+  const action = await discover.perform({type: 'switch_query_language', target: 'kibana.query_language', value: {language: 'esql'}}, host, {}, {});
+  assert.deepEqual(action, {type: 'query_language_changed', details: {language: 'esql'}, state_after: {language: 'esql'}});
+  assert.equal(host.pointed.length, 1);
+  assert.equal(host.pointed[0].target, editor);
+  assert.equal(host.pointed[0].options.showClick, false);
+  assert.match(host.pointed[0].activity, /already in ES\|QL mode/);
+});
+
+// A gremlin's Show me put up "The query editor is now in ES|QL mode" while Discover was still running
+// its first ES|QL search.
+test('a switch to ES|QL waits for Discover\'s first ES|QL search before the step reports', async () => {
+  const button = {subject: 'select-text-based-language-btn'};
+  const discover = loadDiscover({querySelector: () => null});
+  const order = [];
+  const host = makeHost({
+    waitFor: async () => button,
+    pointAt: async target => { order.push(`point ${target.subject}`); },
+    resultsSettled: async () => { order.push('settled'); },
+  });
+  const action = await discover.perform({type: 'switch_query_language', target: 'kibana.query_language', value: {language: 'esql'}}, host, {}, {});
+  assert.equal(action.type, 'query_language_changed');
+  assert.deepEqual(order, ['point select-text-based-language-btn', 'settled']);
+});
+
+// A gremlin left Discover's Inspector open and the results table collapsed: the ES|QL demonstration typed
+// its ranking under the Inspector and then found no row to read, at every Try again.
+test('an ES|QL step closes a stray Inspector and shows the results table before it acts', async () => {
+  const close = {subject: 'euiFlyoutCloseButton'};
+  const show = {subject: 'dscShowTableButton', getClientRects: visible};
+  const row = {subject: 'row-header'};
+  let inspectorOpen = true;
+  const inspector = {getClientRects: () => (inspectorOpen ? [{}] : []), querySelector: selector => (selector.includes('euiFlyoutCloseButton') ? close : null)};
+  const discover = loadDiscover({
+    querySelectorAll: selector => (selector.includes('inspectorPanel') ? [inspector] : []),
+    querySelector: selector => (selector.includes('dscShowTableButton') ? show : null),
+  });
+  const host = makeHost({waitForNaming: async () => row, waitFor: async () => row});
+  host.pointAt = async (target, _coach, _scale, _signal, activity, options = {}) => {
+    host.pointed.push({target, activity, options});
+    if (target === close) inspectorOpen = false;
+  };
+  const action = await discover.perform({type: 'inspect_field', target: 'kibana.esql_first_result', value: {field: 'url.path', value: '/api/orders/confirm'}}, host, {}, {});
+  assert.equal(action.type, 'field_inspected');
+  assert.deepEqual(host.pointed.map(item => [item.target.subject, item.options.activate === true]),
+    [['euiFlyoutCloseButton', true], ['dscShowTableButton', true], ['row-header', false]]);
+});
+
+test('a step with nothing over the results acts straight away, and a KQL step leaves the table as it is', async () => {
+  const show = {subject: 'dscShowTableButton', getClientRects: visible};
+  const discover = loadDiscover({querySelector: selector => (selector.includes('dscShowTableButton') ? show : null)});
+  const input = {subject: 'queryInput'};
+  const entered = [];
+  const host = makeHost({waitFor: async () => input, enterQuery: async value => { entered.push(value); }});
+  await discover.perform({type: 'enter_kql', target: 'kibana.query_bar', value: 'service.name: orders'}, host, {}, {});
+  assert.deepEqual(host.pointed, []);
+  assert.deepEqual(entered, ['service.name: orders']);
 });

@@ -263,8 +263,9 @@ class NonMvpAnswerTests(unittest.TestCase):
          {"finding": f"{I}service}}", "scope": f"{I}route}}", "conclusion": f"The {I}service}} spike is {I}error_type}} failures"},
          {"finding": "billing", "conclusion": "The spike is real"}),
         ("dashboard-panel-inspection",
-         {"finding": "the failed transactions panel", "scope": "only transactions", "conclusion": "One counts all events including spans; failed transactions is the one to trust"},
-         {"finding": "the all events panel", "conclusion": "The panels are both wrong"}),
+         {"finding": f"{I}status}} {I}status_text}}", "scope": "every status code from 400 up",
+          "conclusion": f"Failed requests counts client errors too: the rise is {I}status}} responses, not 5xx server errors"},
+         {"finding": "500", "conclusion": "The service is down"}),
         ("capacity-throughput-saturation",
          {"finding": "about ${param.load.threshold} rps", "scope": "checkout", "conclusion": "Latency jumps once traffic passes ~${param.load.threshold} rps"},
          {"finding": "around 60", "conclusion": "Checkout is slow at 60 rps"}),
@@ -316,7 +317,11 @@ class NonMvpAnswerTests(unittest.TestCase):
         return {item["id"]: item["correct"] for item in self.server.score_session(session, evidence=evidence)["answer_review"]}
 
     def test_paraphrased_facts_pass_and_wrong_facts_fail(self):
-        self.assertEqual({pack for pack, _answer, _mistakes in self.CASES}, {entry["id"] for entry in CATALOG if entry.get("track") != "mvp"})
+        # Every pack the launcher doesn't list has its challenge graded here. A pack the launcher lists
+        # keeps its challenge files (only its launcher card drops challenge), and so its case.
+        cases = {pack for pack, _answer, _mistakes in self.CASES}
+        self.assertLessEqual({entry["id"] for entry in CATALOG if entry.get("track") != "mvp"}, cases)
+        self.assertLessEqual(cases, {entry["id"] for entry in CATALOG})
         for pack, answer, mistakes in self.CASES:
             for seed in (2, 5, 11):
                 with self.subTest(pack=pack, seed=seed):

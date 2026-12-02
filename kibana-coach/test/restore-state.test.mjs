@@ -68,3 +68,21 @@ test('an earned "is one of" filter is put back as one phrases pill', () => {
   assert.deepEqual(app.filters[0].meta, {alias: null, disabled: false, index: '930ca85b-2b16', key: 'service.version', negate: false, params: ['2.4.0', '2.4.1'], type: 'phrases', value: ['2.4.0', '2.4.1']});
   assert.deepEqual(app.filters[0].query.bool.should, [{match_phrase: {'service.version': '2.4.0'}}, {match_phrase: {'service.version': '2.4.1'}}]);
 });
+
+// A gremlin run chose the last minute on an ES|QL view before Show me: the coach now puts the window back,
+// and only the window, since ES|QL's own editor holds the query.
+test('a time-only restore of an ES|QL view sets the window and keeps the ES|QL query', () => {
+  const esqlHash = "#/?_g=(filters:!(),refreshInterval:(pause:!t,value:60000),time:(from:now-1m,to:now))"
+    + "&_a=(columns:!(),dataSource:(type:esql),filters:!(),interval:auto,query:(esql:'FROM%20lab-x%20%7C%20LIMIT%2010'),sort:!())";
+  const location = {pathname: '/s/lab/app/discover', hash: esqlHash};
+  const {KibanaRison, KibanaAdapter} = loadAdapter(location);
+  const state = {baseline_time: {from: 'now-1h', to: 'now'}, time: null, query: null, filters: []};
+  assert.equal(new KibanaAdapter().restoreDiscoverState(state, {timeOnly: true}), true);
+  const params = Object.fromEntries(location.hash.split('?')[1].split('&').map(part => {
+    const at = part.indexOf('=');
+    return [part.slice(0, at), KibanaRison.parse(decodeURIComponent(part.slice(at + 1)))];
+  }));
+  assert.deepEqual(params._g.time, {from: 'now-1h', to: 'now'});
+  assert.deepEqual(params._a.query, {esql: 'FROM lab-x | LIMIT 10'});
+  assert.deepEqual(params._a.dataSource, {type: 'esql'});
+});

@@ -97,7 +97,7 @@ class IncidentCoachPanel {
       const target = this.activeTarget?.isConnected ? this.activeTarget : null;
       // Nothing to dodge — no highlighted control and no open doc-viewer flyout — so leave the
       // card where it rests rather than nudging it for every stray scroll or mutation.
-      if (!target && !this.findFlyout() && !this.findPopovers().length && !this.watchingColumns() && !this.evidenceTargets.length && !this.coversQueryBar() && event?.type !== 'resize') return;
+      if (!target && !this.findFlyout() && !this.findPopovers().length && !this.findToasts().length && !this.watchingColumns() && !this.evidenceTargets.length && !this.coversQueryBar() && event?.type !== 'resize') return;
       // Highlights follow the page at once, whatever the card does.
       if (target && this.spotlightRevealed && !this.spotlightHeld) this.spotlight.show(target, {arrive: false});
       this.refreshEvidenceHighlights();
@@ -130,7 +130,7 @@ class IncidentCoachPanel {
         if (this.mutationPlacement && event?.type !== 'settled') {
           this.mutationPlacement = false;
           const open = !!this.findFlyout();
-          const watching = this.activeTarget?.isConnected || this.findPopovers().length || this.watchingColumns() || this.evidenceTargets.length || this.coversQueryBar();
+          const watching = this.activeTarget?.isConnected || this.findPopovers().length || this.findToasts().length || this.watchingColumns() || this.evidenceTargets.length || this.coversQueryBar();
           if (open === this.flyoutOpen && !watching && event?.type !== 'resize') return;
           // A document flyout opens over the right side where the card may be resting.
           // Move it to its clear spot at once after the flyout settles; a long glide
@@ -1134,6 +1134,14 @@ class IncidentCoachPanel {
       .filter(rect => rect.width >= 40 && rect.height >= 40 && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth);
   }
 
+  // Kibana's notices (bottom right): a saved dashboard, an invalid query, a failed request. A learner
+  // needs to read them, so the card stays off them as it does a flyout.
+  findToasts() {
+    return [...document.querySelectorAll('.euiToast')]
+      .map(node => node.getBoundingClientRect())
+      .filter(rect => rect.width >= 40 && rect.height >= 20 && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth);
+  }
+
   // A column being read runs from its header to the bottom of the view, so the card must stay off all
   // of it: the column just added, and every result-table column a result card rings.
   // A field the card or its step names (a pinned row in the document, a Top values list, the field the
@@ -1451,6 +1459,7 @@ class IncidentCoachPanel {
       guards.push(guard);
       focus.push(guard);
     }
+    for (const rect of this.findToasts()) guards.push({left: rect.left - pad, right: rect.right + pad, top: rect.top - pad, bottom: rect.bottom + pad});
     // An open flyout holds what the step is about (the expanded document, a span's details), so with
     // nothing more precise to sit beside, the card sits beside the flyout rather than across the screen.
     if (!focus.length && flyoutRect) focus.push({left: flyoutRect.left, right: flyoutRect.right, top: flyoutRect.top, bottom: flyoutRect.bottom});

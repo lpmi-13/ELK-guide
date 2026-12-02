@@ -1,5 +1,7 @@
 # Full Kibana Scenario Expansion Plan
 
+> **Update — 2026-12-01.** Six scenarios from this plan now belong to the MVP: `active-alert-triage`, `dashboard-drilldown-to-evidence`, `dashboard-panel-inspection`, `esql-top-failing-routes`, `slow-dependency-trace` and `trace-log-correlation`. Together with the seven Discover log hunts they make a thirteen-scenario MVP in Demonstration and Guided modes. Solo mode is removed in favour of Kibana Quest. Each of the six joins the launcher once it meets the exposure checklist in [the Kibana Quest plan](../plan-docs/KIBANA_QUEST.md). The rest of this plan is still the long-term goal described in the banner below. See [PLAN.md](PLAN.md).
+
 > **Status — long-term goal, deferred (2026-09-09).** This document is **not the current MVP target.** As of the scope reset in [PLAN.md](PLAN.md), near-term development is narrowed to a single randomizing application-error log hunt in Discover, shipped in Demonstration, Guided, and Solo modes. The 22-scenario breadth below is **retained as the long-term goal** — the scope we intend to build back toward once the single-scenario loop is fast to iterate on — and everything it describes stays in the tree, held at its current state rather than removed. Read this as the destination, not the next sprint; the reduced MVP and the rationale live in PLAN.md, and the delivery order in §21 is the intended path back. Nothing here should be deleted to serve the MVP.
 
 ## 1. Objective

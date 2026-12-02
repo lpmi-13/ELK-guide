@@ -46,6 +46,13 @@ def goals():
     ]
 
 
+def server_controller():
+    spec = importlib.util.spec_from_file_location("enhanced_feedback_controller", ROOT / "scenario-controller/controller.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def session(mode="guided", completed=()):
     manifest = json.loads((ROOT / "learning/fixtures/slow-payments-run.json").read_text())
     manifest["scenario"]["starting_view"] = {"app": "discover", "path": "/app/discover#/view/x?_g=(time:(from:now-1h,to:now))"}
@@ -302,6 +309,20 @@ class DemonstrationStateTests(unittest.TestCase):
         self.assertEqual(command["restore_state"]["time"], {"from": "now-15m", "to": "now"})
         self.assertEqual(command["result_state"], server.expected_search(s, s["playbook"]["goals"][1]))
         self.assertEqual(command["result_state"]["filters"], [{"field": STATUS, "value": 503, "negate": False}])
+
+    def test_a_step_that_opens_discover_through_a_link_keeps_the_links_search(self):
+        """An alert's View in Discover opens on the rule's query (a "Rule query DSL" filter). Its result card
+        has no earned search to put back, which would drop that filter."""
+        manifest = server_controller().materialize(json.loads((ROOT / "learning/scenarios/active-alert-triage/scenario.json").read_text()), 4, run_id="run-000000000004")
+        for mode in ("demonstration", "guided"):
+            with patch.object(server, "LEARNING_DIR", ROOT / "learning"):
+                s = server.create_session({"manifest": manifest}, mode)
+                s["run_ready"] = True
+                s["completed_goals"] = {"scope", "isolate"}
+                command = server.next_command(s)
+            with self.subTest(mode=mode):
+                self.assertEqual(command["type"], "navigate_from_alert_to_source")
+                self.assertNotIn("result_state", command)
 
 
 class WindowFeedbackTests(unittest.TestCase):

@@ -270,7 +270,40 @@ globalThis.KibanaApplicationAdapters.push({
     return null;
   },
 
+  // A learner can leave Discover's Inspector open (More → Inspect tab) and collapse the results table.
+  // A gremlin run did both: the ES|QL demonstration typed its ranking under the Inspector, said "The
+  // result table has one row for each route" with no table on screen, and then couldn't find the row
+  // to read at any Try again. A step starts with the Inspector closed (verified 9.5.2: the flyout is
+  // `inspectorPanel`, closed by its `euiFlyoutCloseButton`), and an ES|QL result step with the table
+  // shown (`dscShowTableButton`, as for the documents table in showDocuments).
+  async clearView(command, host, coach, timingScale, signal) {
+    const inspector = () => [...document.querySelectorAll("[data-test-subj='inspectorPanel']")].find(node => node.getClientRects().length) || null;
+    const close = inspector()?.querySelector("[data-test-subj='euiFlyoutCloseButton']");
+    if (close) {
+      await host.pointAt(close, coach, timingScale, signal, 'Close the Inspector, so the results show.', {activate: true, hold: false});
+      const deadline = Date.now() + 3000;
+      while (inspector() && Date.now() < deadline) await host.wait(100, signal);
+    }
+    const resultsStep = command.type === 'enter_esql' || (command.type === 'inspect_field' && command.target === 'kibana.esql_first_result');
+    const show = document.querySelector("[data-test-subj='dscShowTableButton']");
+    if (resultsStep && show?.getClientRects().length) {
+      await host.pointAt(show, coach, timingScale, signal, 'Show the results table.', {activate: true, hold: false});
+      await host.wait(500, signal);
+    }
+  },
+
   async perform(command, host, coach, {timingScale = 1, signal} = {}) {
+    await this.clearView(command, host, coach, timingScale, signal);
+    // A switch to ES|QL can find Discover already in ES|QL mode: the learner switched, or the page reloaded
+    // after the coach switched but before the step was confirmed. In a gremlin run the step then waited
+    // for a language button ES|QL mode doesn't show, and failed at every Try again. Show the editor.
+    if (command.type === 'switch_query_language' && (command.value?.language || 'esql') === 'esql') {
+      const editor = document.querySelector("[data-test-subj='ESQLEditor']");
+      if (editor) {
+        await host.pointAt(editor, coach, timingScale, signal, 'The query editor is already in ES|QL mode, so there’s nothing to switch.', {showClick: false});
+        return {type: 'query_language_changed', details: {...(command.value || {}), language: 'esql'}, state_after: command.value || {}};
+      }
+    }
     if (command.type === 'enter_esql' && document.querySelector("[data-test-subj='ESQLEditor'] .monaco-editor")) {
       const value = typeof command.value === 'string' ? command.value : command.value?.query || '';
       const editor = await waitForSelector("[data-test-subj='ESQLEditor']", 20000, signal);
@@ -358,6 +391,9 @@ globalThis.KibanaApplicationAdapters.push({
       const activity = command.type !== 'expand_document' ? command.narration || 'Use the highlighted Discover control.'
         : `Expand ${command.value?.service ? `this ${command.value.service} result` : 'the first result'} to read all of its fields${compared.length ? ' in the document panel on the right' : ''}.`;
       await host.pointAt(target, coach, timingScale, signal, activity, {activate: true});
+      // Switching to ES|QL runs Discover's first ES|QL search. Its result card waits for that search, or
+      // it explains a page that is still loading (seen in a gremlin run over a wider window).
+      if (command.type === 'switch_query_language') await host.resultsSettled?.(signal);
     }
     // Report the step only once the document is actually open, so a click that opened nothing is
     // never recorded (and debriefed) as a checked event.

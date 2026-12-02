@@ -1,5 +1,12 @@
 # Adaptive Kibana Incident-Learning System Plan
 
+> **MVP redefined — 2026-12-01.** The MVP is now **thirteen scenarios in two modes, Demonstration and Guided**. Solo mode is removed: practising alone moves to **Kibana Quest**, a separate iximiuz playground with timed incidents ([plan](../plan-docs/KIBANA_QUEST.md)).
+>
+> - **The seven Discover log hunts** built since the scope reset below: `discover-time-window`, `http-error-regression`, `auth-rejection-surge`, `deployment-version-regression`, `rare-error-signature`, `schema-drift-data-quality` and `log-pattern-noise-reduction`. They stay as they are.
+> - **Six scenarios that each show a part of Kibana the log hunts don't.** These are the surfaces Kibana Quest relies on: `active-alert-triage` (the Alerts page), `dashboard-drilldown-to-evidence` (a dashboard and its drill-down into Discover), `dashboard-panel-inspection` (a panel's Inspect flyout), `esql-top-failing-routes` (ES|QL), `slow-dependency-trace` (the APM trace waterfall) and `trace-log-correlation` (a trace's logs).
+>
+> The six are existing hidden packs. Each joins the launcher once it meets the exposure checklist in the Kibana Quest plan: the alert, dashboard and ES|QL packs first, then the two APM packs. A scenario is included only when its demonstration and guided modes show Kibana UI that no other included scenario shows. In the catalog, `"track": "mvp"` marks the scenarios the launcher lists, so a pack gets it when it joins. The other hidden packs stay in the tree, unchanged, as the long-term goal. The scope reset below is kept as the history of how the log hunts came about.
+
 > **Scope reset — 2026-09-09.** The MVP is now deliberately narrowed to **one scenario type: tracking down the specific logs behind an application error.** It still ships in all three modes — **Demonstration, Guided, and Solo** — and it still **randomizes the specifics of every run**, so the exercise never collapses into clicking the same places and typing the same KQL from memory. The broader multi-surface curriculum described later in this document, and in full in [FULL_SCENARIO_PLAN.md](FULL_SCENARIO_PLAN.md), is **retained as a long-term goal rather than the current target** — see the [Addendum](#addendum--the-full-lab-is-a-retained-long-term-goal). This narrowing is a deliberate trade: a smaller near-term surface to recover speed of iteration during development, while preserving the option to build back out to something of similar breadth.
 
 This project is an **interactive incident lab**, not a scripted cursor animation over a dashboard. For the MVP, a single run should:
@@ -17,6 +24,8 @@ The tutorial is driven by the **state of the incident and Kibana** — never a f
 ---
 
 ## MVP — one scenario, three modes, randomized specifics
+
+> **2026-12-01:** this section describes the Discover log hunts, which are now the first part of a thirteen-scenario MVP in two modes (see the note at the top). The Solo mode below was removed. Its successor is Kibana Quest.
 
 ### The one scenario: *find the logs behind an application error*
 
@@ -68,7 +77,7 @@ A mode changes *who acts, when help appears, and when validation is disclosed*; 
 
 The current implementation already contains everything this MVP needs. **Reuse as-is:** the launcher and per-run Kibana Spaces; seeded telemetry with bounded noise; declared readiness validators; the Discover adapter and normalized observations; the authenticated coach handoff and visible Stop control; the goal-graph engine, three-mode policies, and scenario-type scoring; run manifests and key→seed reproducibility; and the `tutorial-*` / `scenario-*` index separation that keeps coaching telemetry out of the evidence.
 
-**Hold at current state (do not invest further for the MVP):** the other 21 scenario packs and the ES|QL, Dashboard, APM/trace, infrastructure-metrics, and alert-triage surfaces and adapters; OpenTelemetry/APM trace fidelity; and the Playwright recorder as a CI gate (keep it available, don't grow it). The launcher should default to presenting the single log-hunt scenario; the remaining packs stay in the tree, held, per the Addendum.
+**Hold at current state (do not invest further for the MVP):** the other 21 scenario packs and the ES|QL, Dashboard, APM/trace, infrastructure-metrics, and alert-triage surfaces and adapters; OpenTelemetry/APM trace fidelity; and the Playwright recorder as a CI gate (keep it available, don't grow it). The launcher should default to presenting the single log-hunt scenario; the remaining packs stay in the tree, held, per the Addendum. (Since 2026-12-01, six of these packs are leaving the hold to join the MVP. See the note at the top.)
 
 **Randomization — implemented.** The log-hunt packs (`http-error-regression`, `rare-error-signature`) no longer hard-code their specifics. A template now declares a `parameters` block (the §14 contract: `choose` / `integer` / `decimal`); `materialize()` selects values seeded from the run's seed and substitutes `${param.…}` through the brief, seeded signal, distractors, companions, and truth, recording the choices in `manifest.parameters`; the learning service resolves the same `${param.…}` tokens when it expands the playbook, so the demonstrated/accepted KQL, the decisive field, the hints, and the expected answer all track the run. The result: the culprit service, error type, message, status, route, release, and time window differ each run, two seeds need different filters and land on a different record, and the same scenario key reproduces the same run. Remaining near-term work is to make that one loop fast and pleasant to iterate on, and (optionally) widen the incident catalog inside the `parameters` block.
 
@@ -1228,6 +1237,8 @@ These choices should be made explicitly as implementation begins:
 Before multi-learner or hosted deployment, decide whether the primary target is a local single-learner lab, a hosted workshop, or both. That decision changes authentication, session tenancy, TLS, retention, and gateway isolation. It does not need to block the local same-origin vertical slice.
 
 ## Addendum — the full lab is a retained long-term goal
+
+> **Update 2026-12-01.** The path back has started. The MVP now includes six of the held packs, one per Kibana surface that Kibana Quest relies on (alerts, a dashboard drill-down, a panel's Inspect flyout, ES|QL, the APM waterfall and a trace's logs). Each is brought up to the log hunts' standards before the launcher lists it. The rest stay held, unchanged. Infrastructure metrics stay out for now. See the note at the top of this document and [the Kibana Quest plan](../plan-docs/KIBANA_QUEST.md).
 
 The scope reset at the top of this document narrows the **near-term MVP** to a single randomizing application-error log hunt. It does **not** discard the breadth already built. That breadth is the long-term goal, and this addendum records the intent to return to it.
 

@@ -1,1 +1,376 @@
-{"schema_version":2,"id":"esql-top-failing-routes","version":3,"title":"Rank failing routes with ES|QL","type":"analysis","classification":"core","difficulty":2,"estimated_minutes":15,"brief":"Rank endpoints by failed request count and failure rate during the incident.","skills":["esql","stats","calculated-fields","sorting"],"required_capabilities":["discover","esql","spaces","saved_objects"],"parameters":{"incident":{"merge":[{"choose":[{"service":"orders","route":"/api/orders/confirm","message":"order confirmation failed","alias":"order confirmation","alias_joined":"order-confirmation"},{"service":"payments","route":"/api/payments/capture","message":"payment capture failed","alias":"payment capture","alias_joined":"payment-capture"},{"service":"checkout","route":"/checkout/confirm","message":"checkout confirmation failed","alias":"checkout confirmation","alias_joined":"checkout-confirmation"},{"service":"catalog","route":"/api/catalog/prices","message":"price lookup failed","alias":"price lookup","alias_joined":"price-lookup"},{"service":"auth","route":"/api/auth/refresh","message":"token refresh failed","alias":"token refresh","alias_joined":"token-refresh"}]},{"choose":[{"decoy_route":"/api/search"},{"decoy_route":"/api/inventory"},{"decoy_route":"/api/recommendations"},{"decoy_route":"/api/profile"},{"decoy_route":"/api/wishlist"}]}]},"volume":{"choose":[{"failures":42,"successes":3,"total":45,"rate":93,"rate_exact":"93.3","fraction":"0.93"},{"failures":38,"successes":2,"total":40,"rate":95,"rate_exact":"95.0","fraction":"0.95"},{"failures":47,"successes":5,"total":52,"rate":90,"rate_exact":"90.4","fraction":"0.9"},{"failures":33,"successes":3,"total":36,"rate":92,"rate_exact":"91.7","fraction":"0.92"},{"failures":44,"successes":2,"total":46,"rate":96,"rate_exact":"95.7","fraction":"0.96"}]}},"provisioning":{"strategies":["seeded-events","saved-objects"],"seeded_events":{"signal_count":"${param.volume.failures}","noise_count":110,"signal":{"service":{"name":"${param.incident.service}"},"event":{"outcome":"failure"},"http":{"response":{"status_code":500}},"url":{"path":"${param.incident.route}"},"message":"${param.incident.message}"},"distractors":[{"url":{"path":"${param.incident.decoy_route}"},"event":{"outcome":"failure"},"http":{"response":{"status_code":500}}},{"url":{"path":"${param.incident.decoy_route}"}},{"url":{"path":"/api/auth"},"event":{"outcome":"success"}}],"companions":[{"count":"${param.volume.successes}","event":{"service":{"name":"${param.incident.service}"},"url":{"path":"${param.incident.route}"},"route":{"failed_count":"${param.volume.failures}","failure_rate":"${param.volume.fraction}"},"message":"route aggregate evidence"}}]},"readiness_validators":[{"id":"seeded-signal","kind":"es_count","minimum":30,"query":{"term":{"message.keyword":"${param.incident.message}"}}}]},"starting_view":{"app":"discover","path":"/app/discover"},"truth":{"answers":{"finding":"${param.incident.route}","scope":"${param.volume.failures} failures at ${param.volume.rate}%","conclusion":"${param.incident.route} is the worst endpoint, by both number of failures and failure rate."},"accept":{"finding":["${param.incident.alias}","${param.incident.alias_joined}"],"failed_count":["${param.volume.failures}"],"failure_rate":["${param.volume.rate}","${param.volume.rate_exact}","${param.volume.fraction}"]},"assertions":[{"id":"signal","kind":"es_count","minimum":30,"query":{"term":{"message.keyword":"${param.incident.message}"}}},{"id":"corroboration","kind":"es_count","minimum":1,"query":{"term":{"message.keyword":"route aggregate evidence"}}}]},"answer_schema":{"type":"comparison","fields":[{"id":"finding","label":"Worst route","kind":"string","weight":2},{"id":"scope","label":"Key numbers (failures and failure rate)","kind":"statement","weight":1,"mentions":["failed_count","failure_rate"]},{"id":"conclusion","label":"Conclusion","kind":"statement","weight":1,"mentions":["finding"]},{"id":"evidence","label":"Evidence","kind":"text","scored":false}]},"playbook":"playbook.json","rubric":"rubric.json","cleanup":{"delete_space":true,"delete_run_data":true,"managed_resources":[]}}
+{
+  "schema_version": 2,
+  "id": "esql-top-failing-routes",
+  "version": 4,
+  "title": "Rank failing routes with ES|QL",
+  "type": "analysis",
+  "classification": "core",
+  "difficulty": 2,
+  "estimated_minutes": 15,
+  "brief": "Several routes are failing. Rank them by how often their requests fail, not only by how many failures they have.",
+  "skills": [
+    "esql",
+    "stats",
+    "calculated-fields",
+    "sorting"
+  ],
+  "required_capabilities": [
+    "discover",
+    "esql",
+    "spaces",
+    "saved_objects"
+  ],
+  "parameters": {
+    "incident": {
+      "merge": [
+        {
+          "choose": [
+            {
+              "service": "orders",
+              "route": "/api/orders/confirm",
+              "message": "order confirmation failed",
+              "alias": "order confirmation",
+              "alias_joined": "order-confirmation"
+            },
+            {
+              "service": "payments",
+              "route": "/api/payments/capture",
+              "message": "payment capture failed",
+              "alias": "payment capture",
+              "alias_joined": "payment-capture"
+            },
+            {
+              "service": "checkout",
+              "route": "/checkout/confirm",
+              "message": "checkout confirmation failed",
+              "alias": "checkout confirmation",
+              "alias_joined": "checkout-confirmation"
+            },
+            {
+              "service": "catalog",
+              "route": "/api/catalog/prices",
+              "message": "price lookup failed",
+              "alias": "price lookup",
+              "alias_joined": "price-lookup"
+            },
+            {
+              "service": "auth",
+              "route": "/api/auth/refresh",
+              "message": "token refresh failed",
+              "alias": "token refresh",
+              "alias_joined": "token-refresh"
+            }
+          ]
+        },
+        {
+          "choose": [
+            {
+              "decoy_route": "/api/search",
+              "decoy_service": "catalog"
+            },
+            {
+              "decoy_route": "/api/inventory",
+              "decoy_service": "inventory"
+            },
+            {
+              "decoy_route": "/api/recommendations",
+              "decoy_service": "recommendations"
+            },
+            {
+              "decoy_route": "/api/profile",
+              "decoy_service": "accounts"
+            },
+            {
+              "decoy_route": "/api/wishlist",
+              "decoy_service": "accounts"
+            }
+          ]
+        }
+      ]
+    },
+    "volume": {
+      "choose": [
+        {
+          "failures": 42,
+          "successes": 3,
+          "total": 45,
+          "rate": 93,
+          "rate_exact": "93.3",
+          "fraction": "0.93",
+          "decoy_failures": 61,
+          "decoy_successes": 819,
+          "decoy_total": 880,
+          "decoy_rate": 7
+        },
+        {
+          "failures": 38,
+          "successes": 2,
+          "total": 40,
+          "rate": 95,
+          "rate_exact": "95.0",
+          "fraction": "0.95",
+          "decoy_failures": 57,
+          "decoy_successes": 743,
+          "decoy_total": 800,
+          "decoy_rate": 7
+        },
+        {
+          "failures": 47,
+          "successes": 5,
+          "total": 52,
+          "rate": 90,
+          "rate_exact": "90.4",
+          "fraction": "0.9",
+          "decoy_failures": 66,
+          "decoy_successes": 884,
+          "decoy_total": 950,
+          "decoy_rate": 7
+        },
+        {
+          "failures": 33,
+          "successes": 3,
+          "total": 36,
+          "rate": 92,
+          "rate_exact": "91.7",
+          "fraction": "0.92",
+          "decoy_failures": 52,
+          "decoy_successes": 708,
+          "decoy_total": 760,
+          "decoy_rate": 7
+        },
+        {
+          "failures": 44,
+          "successes": 2,
+          "total": 46,
+          "rate": 96,
+          "rate_exact": "95.7",
+          "fraction": "0.96",
+          "decoy_failures": 63,
+          "decoy_successes": 847,
+          "decoy_total": 910,
+          "decoy_rate": 7
+        }
+      ]
+    }
+  },
+  "provisioning": {
+    "strategies": [
+      "seeded-events",
+      "saved-objects"
+    ],
+    "seeded_events": {
+      "signal_count": "${param.volume.failures}",
+      "noise_count": 110,
+      "signal": {
+        "service": {
+          "name": "${param.incident.service}"
+        },
+        "event": {
+          "outcome": "failure"
+        },
+        "http": {
+          "response": {
+            "status_code": 500
+          }
+        },
+        "url": {
+          "path": "${param.incident.route}"
+        },
+        "message": "${param.incident.message}"
+      },
+      "distractors": [
+        {
+          "url": {
+            "path": "/api/auth"
+          },
+          "event": {
+            "outcome": "success"
+          }
+        }
+      ],
+      "companions": [
+        {
+          "count": "${param.volume.successes}",
+          "event": {
+            "service": {
+              "name": "${param.incident.service}"
+            },
+            "url": {
+              "path": "${param.incident.route}"
+            },
+            "event": {
+              "outcome": "success"
+            },
+            "http": {
+              "response": {
+                "status_code": 200
+              }
+            },
+            "message": "request completed"
+          }
+        },
+        {
+          "count": "${param.volume.decoy_failures}",
+          "offset_seconds": 25,
+          "interval_seconds": 12,
+          "jitter_seconds": 5,
+          "trace": "own",
+          "event": {
+            "service": {
+              "name": "${param.incident.decoy_service}"
+            },
+            "url": {
+              "path": "${param.incident.decoy_route}"
+            },
+            "event": {
+              "outcome": "failure"
+            },
+            "http": {
+              "response": {
+                "status_code": 503
+              }
+            },
+            "message": "upstream request timed out"
+          }
+        },
+        {
+          "count": "${param.volume.decoy_successes}",
+          "offset_seconds": 20,
+          "interval_seconds": 1,
+          "jitter_seconds": 0.5,
+          "trace": "own",
+          "event": {
+            "service": {
+              "name": "${param.incident.decoy_service}"
+            },
+            "url": {
+              "path": "${param.incident.decoy_route}"
+            },
+            "event": {
+              "outcome": "success"
+            },
+            "http": {
+              "response": {
+                "status_code": 200
+              }
+            },
+            "message": "request completed"
+          }
+        }
+      ]
+    },
+    "readiness_validators": [
+      {
+        "id": "seeded-signal",
+        "kind": "es_count",
+        "minimum": 30,
+        "query": {
+          "term": {
+            "message.keyword": "${param.incident.message}"
+          }
+        }
+      }
+    ]
+  },
+  "starting_view": {
+    "app": "discover",
+    "path": "/app/discover#/?_g=(time:(from:now-1h,to:now))"
+  },
+  "truth": {
+    "answers": {
+      "finding": "${param.incident.route}",
+      "scope": "${param.volume.failures} failures at ${param.volume.rate}%",
+      "conclusion": "${param.incident.route} fails about ${param.volume.rate}% of its requests, far more often than any other route. ${param.incident.decoy_route} has more failures, but from far more traffic."
+    },
+    "accept": {
+      "finding": [
+        "${param.incident.alias}",
+        "${param.incident.alias_joined}"
+      ],
+      "failed_count": [
+        "${param.volume.failures}"
+      ],
+      "failure_rate": [
+        "${param.volume.rate}",
+        "${param.volume.rate_exact}",
+        "${param.volume.fraction}"
+      ]
+    },
+    "assertions": [
+      {
+        "id": "signal",
+        "kind": "es_count",
+        "minimum": 30,
+        "query": {
+          "term": {
+            "message.keyword": "${param.incident.message}"
+          }
+        }
+      },
+      {
+        "id": "corroboration",
+        "kind": "es_count",
+        "minimum": 1,
+        "query": {
+          "bool": {
+            "filter": [
+              {
+                "term": {
+                  "url.path.keyword": "${param.incident.route}"
+                }
+              },
+              {
+                "term": {
+                  "event.outcome": "success"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "answer_schema": {
+    "type": "comparison",
+    "fields": [
+      {
+        "id": "finding",
+        "label": "Worst route",
+        "kind": "string",
+        "weight": 2
+      },
+      {
+        "id": "scope",
+        "label": "Key numbers (failures and failure rate)",
+        "kind": "statement",
+        "weight": 1,
+        "mentions": [
+          "failed_count",
+          "failure_rate"
+        ]
+      },
+      {
+        "id": "conclusion",
+        "label": "Conclusion",
+        "kind": "statement",
+        "weight": 1,
+        "mentions": [
+          "finding"
+        ]
+      },
+      {
+        "id": "evidence",
+        "label": "Evidence",
+        "kind": "text",
+        "scored": false
+      }
+    ]
+  },
+  "playbook": "playbook.json",
+  "rubric": "rubric.json",
+  "cleanup": {
+    "delete_space": true,
+    "delete_run_data": true,
+    "managed_resources": []
+  }
+}

@@ -42,7 +42,14 @@ class ScenarioV2Tests(unittest.TestCase):
                 self.assertTrue(set(briefing["channels"]) <= set(definitions["sources"]))
                 self.assertEqual(len(briefing["signals"]), 3)
                 self.assertTrue(all(set(signal) == {"label", "value"} for signal in briefing["signals"]))
-                self.assertGreaterEqual(min(briefing["observed_minutes_ago"]), 4)
+                starting_app = json.loads((ROOT / "learning/scenarios" / scenario_id / "scenario.json").read_text())["starting_view"]["app"]
+                if starting_app == "alerts":
+                    # The page is the alert itself, which fires as the run starts (Kibana shows when it
+                    # triggered), so it was noticed just now.
+                    self.assertEqual(briefing["observed_minutes_ago"], [0])
+                else:
+                    # Noticed a few minutes ago, so a window can reach back before the report.
+                    self.assertGreaterEqual(min(briefing["observed_minutes_ago"]), 4)
 
     def test_expanded_playbooks_share_the_three_mode_contract(self):
         for entry in self.catalog["scenarios"]:

@@ -74,8 +74,11 @@ class IncidentCursor {
   }
 
   async moveTo(target, {timingScale = 1, signal} = {}) {
-    if (!target) return;
+    // A control Kibana removed or hid since it was found has no place on the page (its box is all
+    // zeros): stay put rather than fly to the page's corner. The caller finds the live control.
+    if (!target || target.isConnected === false) return;
     const rect = target.getBoundingClientRect();
+    if (!rect.width && !rect.height) return;
     await this.moveToPoint(rect.left + rect.width / 2, rect.top + rect.height / 2, {timingScale, signal});
   }
 

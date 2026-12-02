@@ -1,1 +1,72 @@
-{"schema_version":2,"id":"esql-top-failing-routes-playbook","extends":"esql.json","variables":{"title":"Failing route ranking","field":"url.path","query":"FROM lab-${run_id} | STATS total = COUNT(*), failures = COUNT(*) WHERE event.outcome == \"failure\" BY url.path | SORT failures DESC | LIMIT 10","row_evidence":"The highlighted row pairs ${truth.finding} with ${param.volume.failures} failures out of ${param.volume.total} requests, about ${param.volume.rate}%, the most failures in the table."},"goal_overrides":{"isolate":{"demonstration":{"narration":"I'll count requests and failures by url.path, then sort by failures to find the route with the most failed requests.","reasoning":"Each step of the pipeline has its own job. Filtering before STATS keeps other rows out of the numbers. Grouping and sorting let us compare the results.","evidence":"The result table now has one row for each ${var.field}, with its numbers. Compare the rows to find the group that stands out."}},"inspect":{"demonstration":{"narration":"I'll read that route's total and failure counts together to see whether it really leads the list.","reasoning":"A top-ranked name without its numbers is not enough evidence, and numbers without their group mean nothing.\n\nReading both together checks that the result really supports the comparison, not just that the query returned rows.","evidence":"The highlighted row pairs ${truth.finding} with ${param.volume.failures} failures out of ${param.volume.total} requests, about ${param.volume.rate}%, the most failures in the table."}}}}
+{
+  "schema_version": 2,
+  "id": "esql-top-failing-routes-playbook",
+  "extends": "esql.json",
+  "variables": {
+    "title": "Failing route ranking",
+    "field": "url.path",
+    "query": "FROM lab-${run_id} | STATS total = COUNT(*), failures = COUNT(*) WHERE event.outcome == \"failure\" BY url.path | EVAL failure_rate = ROUND(100.0 * failures / total, 1) | SORT failure_rate DESC | LIMIT 10",
+    "row_evidence": "The highlighted row is ${truth.finding}: ${param.volume.failures} of its ${param.volume.total} requests failed, about ${param.volume.rate}%. ${param.incident.decoy_route} has more failures, ${param.volume.decoy_failures}, but they are only about ${param.volume.decoy_rate}% of its ${param.volume.decoy_total} requests."
+  },
+  "overrides": {"demonstration_summary": {
+    "title": "Failing route ranking complete",
+    "checks": [
+      {"title": "Query mode", "detail": "We switched Discover to ES|QL to count requests by route."},
+      {"title": "Failure rate", "detail": "We worked out each route's failure rate and ranked the routes by it."},
+      {"title": "The top route", "detail": "We read the top route's numbers, and compared them with the route that had the most failures."}
+    ],
+    "answer": {
+      "finding": "${truth.finding}",
+      "scope": "${truth.scope}",
+      "conclusion": "${truth.conclusion}",
+      "evidence": "The ES|QL ranking by failure rate puts ${truth.finding} first, with ${truth.scope}."
+    }
+  }},
+  "goal_overrides": {
+    "scope": {
+      "hints": [
+        "Use the query mode that builds tables of results.",
+        "Open the language selector in Discover.",
+        "Choose ES|QL. Show me can switch modes."
+      ]
+    },
+    "isolate": {
+      "title": "Rank the routes by failure rate",
+      "concept": "EVAL adds a column worked out from other columns, such as a rate from two counts.",
+      "narration": "The page says more than one route is failing. Count requests and failures for each route, work out each route's failure rate, and sort the routes by it.",
+      "reasoning": "A busy route can have the most failures while failing only a small share of its requests. A rate puts routes of different sizes on the same scale.",
+      "evidence": "The result table has one row for each route, ranked by its failure rate.",
+      "demonstration": {
+        "narration": "I'll count requests and failures for each url.path, work out each route's failure rate with EVAL, and sort the routes by that rate.",
+        "reasoning": "The page says more than one route is failing, so the route is the group to compare. A busy route can have the most failures while failing only a small share of its requests. The rate ranks routes of different sizes fairly.",
+        "evidence": "The result table has one row for each route, with its requests, failures and failure rate, sorted by the rate. Next, read the top row."
+      },
+      "accepts": [
+        {"action": "esql_submitted", "validators": [
+          {"kind": "query_contains", "fields": ["FROM", "STATS", "EVAL", "${var.field}"]},
+          {"kind": "result_contains", "column": "${var.field}", "value_from_truth": "answers.finding"},
+          {"kind": "result_assertion", "assertion": "signal"}
+        ]}
+      ],
+      "hints": [
+        "Count requests and failures for each route, then compare them as a rate.",
+        "Use STATS … BY url.path for the counts, EVAL for the rate, then SORT on the rate.",
+        "Group on url.path, work out 100.0 * failures / total with EVAL, and sort by it. Show me can run the pipeline."
+      ]
+    },
+    "inspect": {
+      "narration": "Read the top row's route, counts and rate together, and compare it with the route that has the most failures.",
+      "reasoning": "A rate means little without the counts behind it. Reading both shows whether the top route really fails more often.",
+      "demonstration": {
+        "narration": "I'll read the top row's route, counts and rate together, and compare it with the route that has the most failures.",
+        "reasoning": "A top-ranked name without its numbers is not enough evidence. Reading the counts beside the rate shows why the route with the most failures isn't the one that fails most often.",
+        "evidence": "${var.row_evidence}"
+      },
+      "hints": [
+        "Read the top row and compare its numbers with the other rows.",
+        "Expand the first row of the ES|QL table to read its values together.",
+        "Read the row for ${truth.finding}. Show me can point to it."
+      ]
+    }
+  }
+}

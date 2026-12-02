@@ -166,6 +166,26 @@ test('the coach keeps off every ringed result column, and off any flyout, not ju
   assert.ok(panel.pos.left + 468 <= 720 - 64 && panel.pos.left + 468 >= 720 - 64 - 30, `card at ${panel.pos.left}`);
 });
 
+// A gremlin saved the dashboard in edit mode, and the card sat over Kibana's "Dashboard … was saved"
+// notice (bottom right) for two seconds: a learner reads those notices, as they read a flyout.
+test('the coach keeps off a Kibana notice', () => {
+  const toast = {getBoundingClientRect: () => ({left: 904, top: 701, right: 1264, bottom: 784, width: 360, height: 83})};
+  const document = {querySelectorAll: selector => (selector.includes('euiToast') ? [toast] : [])};
+  const Panel = loadClass('../src/ui/coach-panel.js', 'IncidentCoachPanel',
+    ['innerWidth', 'innerHeight', 'document'], [1280, 800, document]);
+  const panel = Object.create(Panel.prototype);
+  panel.panel = {hidden: false, style: {}, getBoundingClientRect: () => ({left: 710, top: 401, width: 468, height: 381})};
+  panel.applyPosition = () => {};
+  panel.pos = {left: 710, top: 401};
+  panel.evidenceTargets = [];
+  panel.evidenceFields = [];
+  assert.equal(panel.findToasts().length, 1);
+  panel.placeAwayFrom(null);
+  const card = {left: panel.pos.left, top: panel.pos.top, right: panel.pos.left + 468, bottom: panel.pos.top + 381};
+  const overlaps = card.left < 1264 && card.right > 904 && card.top < 784 && card.bottom > 701;
+  assert.equal(overlaps, false, `card at ${JSON.stringify(panel.pos)} covers the notice`);
+});
+
 test('Kibana confirmation buttons stay above the coach until the modal closes', () => {
   let modals = [];
   const Panel = loadClass('../src/ui/coach-panel.js', 'IncidentCoachPanel', ['document'],

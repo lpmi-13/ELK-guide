@@ -18,24 +18,35 @@ globalThis.KibanaApplicationAdapters.push({
 
   // This run's alert, by its rule name, rather than whichever row the table lists first.
   anchor(command, host, signal) {
-    return command.type === 'open_alert' ? host.waitForNaming(command.target, command.value?.value, signal) : null;
+    if (command.type !== 'open_alert' || !this.onAlertsList()) return null;
+    return host.waitForNaming(command.target, command.value?.value, signal);
   },
 
   async perform(command, host, coach, {timingScale = 1, signal} = {}) {
     const value = command.value || {};
     const narration = command.narration || 'Open the alert.';
     if (command.type === 'open_alert') {
-      const button = await this.expandButton(value.value, host, signal);
-      await host.pointAt(button, coach, timingScale, signal, narration, {activate: true});
-      await host.waitFor('kibana.alert_reason', 10000, signal).catch(() => null);
+      await this.returnToAlerts(host, coach, signal);
+      await this.listAlert(value.value, host, coach, timingScale, signal);
+      // A learner may already have an alert open, and the row's expand button can then close its flyout
+      // rather than open it (a gremlin run left the result card over a page with no flyout). Close it
+      // first, then open the alert, and press again if its flyout still isn't showing.
+      await this.closeFlyout(host, signal);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const button = await this.expandButton(value.value, host, signal);
+        await host.pointAt(button, coach, timingScale, signal, narration, {activate: true});
+        if (await this.flyoutShown(host, signal, 10000)) break;
+      }
       return {type: 'alert_opened', details: {value: value.value}, state_after: {app: 'alerts'}};
     }
     if (command.type === 'navigate_from_alert_to_source') {
+      await this.reopenAlert(value.value, {details: true}, host, coach, timingScale, signal);
       // Point at the link without following it: the step reports first, then the coach opens it here.
       const link = await host.waitFor(command.target, 20000, signal);
       await host.pointAt(link, coach, timingScale, signal, narration, {activate: false});
       return {type: 'alert_source_opened', details: {}, state_after: {app: 'alerts'}, navigate: new URL(link.getAttribute('href'), location.href).href};
     }
+    if (command.type === 'inspect_alert_reason') await this.reopenAlert(value.value, {details: false}, host, coach, timingScale, signal);
     const target = host.targetNaming(command.target, value.value, await host.waitFor(command.target, 20000, signal));
     await host.pointAt(target, coach, timingScale, signal, narration, {activate: true});
     if (command.type === 'inspect_alert_reason') await host.waitFor('kibana.alert_source_link', 15000, signal).catch(() => null);
@@ -43,16 +54,137 @@ globalThis.KibanaApplicationAdapters.push({
     return {type: types[command.type], details: {value: value.value}, state_after: {app: 'alerts'}};
   },
 
-  // The expand (open details) button on the alerts table row whose rule is `name` (verified 9.5.2: the
-  // data grid's `expandColumn` cell beside a `kibana.alert.rule.name` cell in the same row).
-  async expandButton(name, host, signal) {
-    const find = () => {
-      const cells = [...document.querySelectorAll("[data-gridcell-column-id='kibana.alert.rule.name']")];
-      // A grid cell's text ends in a screen-reader marker ("↦"), so match on containment.
-      const cell = cells.find(item => !name || item.textContent.includes(name)) || cells[0];
-      const row = cell?.getAttribute('data-gridcell-row-index');
-      return row == null ? null : document.querySelector(`[data-gridcell-column-id='expandColumn'][data-gridcell-row-index='${row}'] button`);
+  // The alert flyout with its title and its Alert details button (verified 9.5.2: `alertsFlyout`,
+  // `alertsFlyoutTitle`), held for a moment so a flyout that is closing doesn't count.
+  async flyoutShown(host, signal, milliseconds) {
+    const shown = () => document.querySelector("[data-test-subj='alertsFlyout'] [data-test-subj='alertsFlyoutTitle']") && host.resolve('kibana.alert_reason');
+    const deadline = Date.now() + milliseconds;
+    while (Date.now() < deadline) {
+      if (shown()) {
+        await host.wait(300, signal);
+        if (shown()) return true;
+      }
+      await host.wait(100, signal);
+    }
+    return false;
+  },
+
+  async closeFlyout(host, signal) {
+    const flyout = () => document.querySelector("[data-test-subj='alertsFlyout']");
+    flyout()?.querySelector("[data-test-subj='euiFlyoutCloseButton']")?.click();
+    const deadline = Date.now() + 3000;
+    while (flyout() && Date.now() < deadline) await host.wait(100, signal);
+  },
+
+  // A later step needs the alert still open (its flyout for Alert details, its details page for View in
+  // Discover), but a learner may have closed the flyout, reloaded the page or gone back to the table.
+  // Open it again on the way, as the earlier steps did. `name` is the alert's rule; without it, or on a
+  // page that is neither the table nor the alert, the step goes on as it would have.
+  async reopenAlert(name, {details}, host, coach, timingScale, signal) {
+    const present = async (target, milliseconds) => host.waitFor(target, milliseconds, signal).then(() => true, error => {
+      if (error.name === 'AbortError') throw error;
+      return false;
+    });
+    if (!name || await present(details ? 'kibana.alert_source_link' : 'kibana.alert_reason', 1500)) return;
+    if (!await present('kibana.alert_reason', 500)) {
+      if (!await this.returnToAlerts(host, coach, signal)) return;
+      await this.listAlert(name, host, coach, timingScale, signal);
+      const button = await this.expandButton(name, host, signal);
+      await host.pointAt(button, coach, timingScale, signal, 'Open the alert again.', {activate: true});
+      if (!await present('kibana.alert_reason', 10000) || !details) return;
+    }
+    const open = await host.waitFor('kibana.alert_reason', 5000, signal);
+    await host.pointAt(open, coach, timingScale, signal, "Open the alert's details page again.", {activate: true});
+    await present('kibana.alert_source_link', 15000);
+  },
+
+  onAlertsList() {
+    return /\/app\/observability\/alerts\/?$/.test(location.pathname);
+  },
+
+  // A learner may have left the Alerts page for another part of Kibana (Observability's Overview, from
+  // the breadcrumbs, say), where no step of this pack can act, and a demonstration then failed its step
+  // again at every Try again. Take the page back to the Alerts table in place (verified 9.5.2: a history
+  // push and popstate switch apps without a reload, in about a second, from Overview, Integrations or
+  // Rules) so the step can go on. False if the table never came.
+  async returnToAlerts(host, coach, signal) {
+    if (this.onAlertsList()) return true;
+    coach.showTarget(null, 'Going back to the Alerts page…');
+    const url = new URL(location.href);
+    url.pathname = url.pathname.replace(/\/app\/.*$/, '/app/observability/alerts');
+    url.search = '';
+    url.hash = '';
+    history.pushState(history.state, '', url);
+    dispatchEvent(new PopStateEvent('popstate', {state: history.state}));
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      if (this.onAlertsList() && document.querySelector("[data-test-subj='expand-event']")) return true;
+      await host.wait(100, signal);
+    }
+    return false;
+  },
+
+  // The run's alert has to be in the table before the coach can open it, but a learner may have searched,
+  // narrowed the window, grouped the table or picked a Status that leaves it out. Put the page's own
+  // search back, as Discover's restore does: the query, window, pills and grouping through the URL
+  // (verified 9.5.2: the page re-reads `_a` on a history change, without reloading), then each control
+  // (Status, Rule, Group, Tags) that still holds a selection, with its own Clear button, since the
+  // controls don't re-read the URL.
+  async listAlert(name, host, coach, timingScale, signal) {
+    const listed = () => Boolean(this.expandButtonNow(name, {strict: true}));
+    const within = async milliseconds => {
+      const deadline = Date.now() + milliseconds;
+      while (!listed() && Date.now() < deadline) await host.wait(100, signal);
+      return listed();
     };
+    if (await within(1500)) return;
+    const search = this.searchListingAll(location.search);
+    if (search != null) {
+      coach.showTarget(null, 'Clearing the Alerts search so the alert is listed again…');
+      const url = new URL(location.href);
+      url.search = search;
+      history.pushState(history.state, '', url);
+      dispatchEvent(new PopStateEvent('popstate', {state: history.state}));
+      if (await within(6000)) return;
+    }
+    const selected = [...document.querySelectorAll("[data-test-subj='control-frame']")]
+      .filter(frame => frame.querySelector("[data-test-subj='optionsListSelections']"))
+      .map(frame => frame.querySelector("[data-test-subj='embeddablePanelAction-clearControl']"))
+      .filter(Boolean);
+    for (const clear of selected) {
+      clear.closest("[data-test-subj='control-frame']")?.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+      await host.pointAt(clear, coach, timingScale, signal, 'Clear this control, so the alert is listed again.', {activate: true});
+    }
+    if (selected.length) await within(6000);
+  },
+
+  // The page's `_a` with the query, pills, window and grouping a learner may have changed set back to the
+  // page's own (verified 9.5.2 defaults: no query or pills, the last 24 hours, no grouping), the rest
+  // (its controls' settings) kept. Null when the URL holds no `_a` to rewrite.
+  searchListingAll(search) {
+    const params = new URLSearchParams(search);
+    if (!params.get('_a')) return null;
+    let app;
+    try { app = KibanaRison.parse(params.get('_a')); } catch (_error) { return null; }
+    if (!app || typeof app !== 'object') return null;
+    Object.assign(app, {kuery: '', filters: [], rangeFrom: 'now-24h', rangeTo: 'now', groupings: ['none']});
+    params.set('_a', KibanaRison.encode(app));
+    return `?${params.toString()}`;
+  },
+
+  // The expand (open details) button on the alerts table row whose rule is `name` (verified 9.5.2: the
+  // data grid's `expandColumn` cell beside a `kibana.alert.rule.name` cell in the same row). `strict`
+  // refuses any other alert's row.
+  expandButtonNow(name, {strict = false} = {}) {
+    const cells = [...document.querySelectorAll("[data-gridcell-column-id='kibana.alert.rule.name']")];
+    // A grid cell's text ends in a screen-reader marker ("↦"), so match on containment.
+    const cell = cells.find(item => !name || item.textContent.includes(name)) || (strict ? null : cells[0]);
+    const row = cell?.getAttribute('data-gridcell-row-index');
+    return row == null ? null : document.querySelector(`[data-gridcell-column-id='expandColumn'][data-gridcell-row-index='${row}'] button`);
+  },
+
+  async expandButton(name, host, signal) {
+    const find = () => this.expandButtonNow(name);
     const deadline = Date.now() + 20000;
     while (!find() && Date.now() < deadline) await host.wait(100, signal);
     const button = find();

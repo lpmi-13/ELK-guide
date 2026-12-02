@@ -46,8 +46,9 @@ sys.path.insert(0, str(ROOT / "learning-service"))
 # The classic wrong answer for packs whose distractor can't be read off their parameters or seeded
 # distractor events: what a learner who stopped one step short would name.
 DECLARED_DISTRACTORS = {
-    "dashboard-drilldown-to-evidence": "payments",
-    "dashboard-panel-inspection": "all events panel",
+    # Never drawn as the failing service (see the pack's parameters), so it is wrong on every run.
+    "dashboard-drilldown-to-evidence": "billing",
+    "dashboard-panel-inspection": "500 server errors",
     "slow-dependency-trace": "catalog — GET /items",
     "trace-error-propagation": "api-gateway — POST /checkout",
     "retry-amplification": "1 payment attempt per request",

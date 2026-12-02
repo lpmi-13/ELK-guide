@@ -84,10 +84,10 @@ SCENARIO_KEY_MIN_LENGTH = 10
 SCENARIO_KEY_MAX_LENGTH = 40
 SCENARIO_KEY_UNSET = object()
 PROHIBITED_LEARNER_TARGETS = {"shell", "terminal", "dev_tools", "elasticsearch_admin", "external_application"}
-# The scaled-down MVP surfaces only the Discover log-hunt pattern. The deferred
-# long-term lab packs stay in the catalog (and are still runnable by explicit id)
-# but are hidden from the launcher and the "random" selection. Removing this tag
-# from catalog.json re-exposes a pack when the full lab is rebuilt.
+# The launcher and the "random" selection offer the MVP: the catalog entries tagged
+# "track": "mvp" (the Discover log hunts, plus each pack that shows another part of
+# Kibana once it is brought up to their standard). The other long-term lab packs stay
+# in the catalog, still runnable by explicit id, but hidden. Tagging a pack exposes it.
 MVP_TRACK = os.getenv("SCENARIO_TRACK", "mvp")
 
 
@@ -1272,15 +1272,23 @@ def traffic_loop(manifest, stop):
 
 
 def create_alert_rule(manifest, resource):
-    rule_id = resource.get("id", f"lab-{manifest['run_id'][-12:]}")
+    # A rule's id must be unique across every Space (Kibana keeps rules as "multiple-isolated" saved
+    # objects, verified 9.5.2), so a pack names its rule per run (`${run_id}`): an earlier run's Space
+    # can still hold one under the same name for COMPLETED_RETENTION_SECONDS.
+    rule_id = _substitute(resource.get("id", f"lab-{manifest['run_id'][-12:]}"), manifest)
     query = json.dumps({"query": {"term": {"event.outcome.keyword": "failure"}}})
     payload = {
         "name": resource.get("name", "Active customer-impact signal"), "consumer": "stackAlerts", "rule_type_id": ".es-query", "enabled": True,
         "schedule": {"interval": resource.get("interval", "5s")}, "actions": [],
         "params": {"searchType": "esQuery", "esQuery": query, "index": [f"lab-{manifest['run_id']}"] , "timeField": "@timestamp", "timeWindowSize": 15, "timeWindowUnit": "m", "size": 100, "thresholdComparator": ">", "threshold": [0], "aggType": "count", "groupBy": "all", "excludeHitsFromPreviousRun": False},
     }
-    status, response = kibana_json(f"/s/{manifest['space_id']}/api/alerting/rule/{quote(rule_id)}", "POST", payload, timeout=30)
-    if status not in {200, 201, 409}:
+    path = f"/s/{manifest['space_id']}/api/alerting/rule/{quote(rule_id)}"
+    status, response = kibana_json(path, "POST", payload, timeout=30)
+    # A conflict is fine only when this run's Space already holds the rule (provisioning ran again). One
+    # held by another Space would leave this run without its rule, and readiness waiting for nothing.
+    if status == 409 and kibana_json(path, timeout=10)[0] == 200:
+        status = 200
+    if status not in {200, 201}:
         raise RuntimeError(f"alert rule creation failed ({status}): {response}")
     return {"kind": "alert_rule", "id": rule_id}
 

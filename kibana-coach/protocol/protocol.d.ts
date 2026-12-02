@@ -167,6 +167,9 @@ export type CommandValue =
   | {
     field?: string; value?: string | number | string[]; operator?: string; fields?: string[]; negate?: boolean; include?: boolean; direction?: 'asc' | 'desc'; from?: string; to?: string;
     language?: string; query?: string; panel?: string; service?: string; transaction?: string; span?: string; type?: string; metric?: string;
+    /** On a dashboard step after a value was selected: the pill that selection earned, which the coach
+     * puts back (with the earned window and no query) before it acts. */
+    earned_filter?: {field: string; value: string | number};
   };
 
 interface CommandBase {
@@ -205,7 +208,9 @@ export interface DemonstrationStepCommand extends CommandBase {
   value: CommandValue;
   /** Search earned before this step, used when the learner changes Kibana during the demonstration. */
   restore_state: RestoreState;
-  result_state: RestoreState;
+  /** The search the step's action leaves. Absent for a step that opens Discover through another page's
+   * link (an alert's View in Discover), which lands on that link's own search. */
+  result_state?: RestoreState;
 }
 
 /** The demonstration's last step: show the summary (the answer step, rewritten by the service). */
@@ -230,7 +235,8 @@ export interface GuidedStepCommand extends CommandBase {
   value: CommandValue;
   walkthrough: Walkthrough;
   restore_state: RestoreState;
-  result_state: RestoreState;
+  /** Absent for a step that opens Discover through another page's link (see DemonstrationStepCommand). */
+  result_state?: RestoreState;
   /** Active seconds before the coach checks in; never under 45. */
   pace_seconds: number;
   /** How many hints the step has, and how many the learner has already seen. */
