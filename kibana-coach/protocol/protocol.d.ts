@@ -93,6 +93,12 @@ export interface RestoreState {
   time: TimeWindow | null;
   filters: EarnedFilter[];
   query: string | null;
+  /** Discover's query language the earlier steps established: 'esql' once a step switched to ES|QL.
+   * A step expecting 'kql' that finds Discover in ES|QL mode is taken back to the run's data view. */
+  language: 'kql' | 'esql';
+  /** The ES|QL query the earlier steps left in the editor (null until a step switched to ES|QL). A step
+   * expecting 'esql' that finds Discover back on a data view runs it again. */
+  esql: string | null;
 }
 
 /** What a result card rings on the page (or the opening goal card, for goal_focus). */

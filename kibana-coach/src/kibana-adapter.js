@@ -410,7 +410,7 @@ class KibanaAdapter {
   // Transactions table the card talked about was empty.
   resultViewDiffers(command) {
     const application = (globalThis.KibanaApplicationAdapters || []).find(item => item.commands.has(command.type));
-    return Boolean(application?.resultDiffers?.(command));
+    return Boolean(application?.resultDiffers?.(command, this));
   }
 
   keepsResultView(command) {
@@ -419,7 +419,7 @@ class KibanaAdapter {
 
   async restoreResultView(command, coach, signal) {
     const application = (globalThis.KibanaApplicationAdapters || []).find(item => item.commands.has(command.type));
-    if (!application?.resultDiffers?.(command)) return;
+    if (!application?.resultDiffers?.(command, this)) return;
     await application.restoreResult(command, this, coach, signal);
   }
 
@@ -1032,7 +1032,7 @@ class KibanaAdapter {
       this.performing = true;
       try { this.resolve('kibana.first_result')?.click(); } finally { this.performing = false; }
     }
-    const {viewer, row, scroller: fieldsScroller} = await this.documentTable(signal);
+    const {viewer, row, scroller: fieldsScroller} = await this.documentTable(signal, fields);
     const scroller = fields.length ? fieldsScroller : null;
     if (scroller) {
       let found = await this.locateRows(fields, row, scroller, signal);
@@ -1053,8 +1053,9 @@ class KibanaAdapter {
   }
 
   // The open document's field table: the viewer, a lookup for a field's row, and the element its rows
-  // scroll in (null when they all fit).
-  async documentTable(signal) {
+  // scroll in (null when they all fit). `fields` are the rows the step needs, and `press` shows a move it
+  // makes to reach them (a plain click without it).
+  async documentTable(signal, fields = [], press = null) {
     const viewer = await this.waitFor('kibana.doc_viewer', 8000, signal);
     // A logs view opens the record on its overview; the fields are on the Table tab (verified 9.5.2).
     const tableTab = viewer.querySelector("[data-test-subj='docViewerTab-doc_view_table']");
@@ -1069,6 +1070,21 @@ class KibanaAdapter {
       const name = document.querySelector(`[data-test-subj='docViewerFlyout'] [data-test-subj='tableDocViewRow-${String(field).replace(/['\\]/g, '\\$&')}-name']`);
       return name?.closest("[role='row'], tr") || name;
     };
+    // A learner can keep the table to the selected columns ("Selected only", verified 9.5.2: the switch
+    // `unifiedDocViewerShowOnlySelectedFieldsSwitch`, which Kibana remembers across reloads). A gremlin
+    // turned it on and reloaded, and the field Show me pins had no row: Show me failed at every attempt.
+    const only = document.querySelector("[data-test-subj='docViewerFlyout'] [data-test-subj='unifiedDocViewerShowOnlySelectedFieldsSwitch']")
+      || viewer.querySelector("[data-test-subj='unifiedDocViewerShowOnlySelectedFieldsSwitch']");
+    if (fields.length && only?.getAttribute('aria-checked') === 'true' && !fields.every(field => row(field))) {
+      if (press) await press(only);
+      else {
+        this.performing = true;
+        try { only.click(); } finally { this.performing = false; }
+      }
+      const until = Date.now() + 3000;
+      while (only.getAttribute('aria-checked') === 'true' && Date.now() < until) await this.wait(100, signal);
+      await this.wait(200, signal);
+    }
     return {viewer, row, scroller: anyRow() ? this.scrollableAncestor(anyRow(), viewer) : null};
   }
 
@@ -1078,7 +1094,8 @@ class KibanaAdapter {
   // not a real pointer, so the pin is shown while the cursor goes to it. A pinned row moves to the top.
   // False when the viewer has no pin controls (the result beat then scrolls the rows into view instead).
   async pinFieldsVisibly(fields, coach, timingScale, signal) {
-    const {viewer, row, scroller} = await this.documentTable(signal);
+    const {viewer, row, scroller} = await this.documentTable(signal, fields,
+      button => this.pointAt(button, coach, timingScale, signal, 'Show every field, not only the selected ones.', {activate: true, hold: false}));
     const pinFor = field => document.querySelector(`[data-test-subj='docViewerFlyout'] [data-test-subj='unifiedDocViewer_pinControlButton_${String(field).replace(/['\\]/g, '\\$&')}']`);
     // The pins go one after another without a pause between them: the cursor and the highlight move
     // straight on to the next row, quicker than an ordinary move, and only the last pin is held.
@@ -1378,6 +1395,34 @@ class KibanaAdapter {
     if (includeTime && time?.from) global.time = {from: time.from, to: time.to || 'now'};
     this.writeDiscoverUrlState(current, app, global);
     return true;
+  }
+
+  // Discover is in ES|QL mode, but `state` (a step's restore_state or result_state) is a search in the
+  // data view: the learner switched to ES|QL during a step that works in the data view. A step that
+  // switches to ES|QL itself is left alone: finding Discover already there completes it.
+  esqlInsteadOfDataView(state, command = null) {
+    return state?.language === 'kql' && command?.type !== 'switch_query_language'
+      && Boolean(this.readDiscoverUrlState()) && this.currentView()?.language === 'esql';
+  }
+
+  // Discover is on a data view, but `state` is a search in ES|QL: the learner pressed "Switch to Classic"
+  // during an ES|QL step, or while its result card was up.
+  dataViewInsteadOfEsql(state) {
+    return state?.language === 'esql' && Boolean(this.readDiscoverUrlState()) && this.currentView()?.language !== 'esql';
+  }
+
+  // Take Discover back to ES|QL with the query the earlier steps left (see the Discover adapter's returnToEsql).
+  async returnToEsql(state, signal) {
+    const discover = (globalThis.KibanaApplicationAdapters || []).find(item => item.name === 'discover');
+    if (!discover) throw new Error('Discover could not go back to ES|QL.');
+    await discover.returnToEsql(this, state?.esql, signal);
+  }
+
+  // Take Discover from ES|QL mode back to the run's data view (see the Discover adapter's leaveEsql).
+  async leaveEsql(signal) {
+    const discover = (globalThis.KibanaApplicationAdapters || []).find(item => item.name === 'discover');
+    if (!discover) throw new Error('Discover could not go back to the data view.');
+    await discover.leaveEsql(this, signal);
   }
 
   // Run an ES|QL query through Discover's URL state. 9.5's ES|QL editor is Monaco, which ignores

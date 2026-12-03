@@ -73,3 +73,49 @@ The optional Kibana `/internal/cloud_connect/cluster_details` 503 seen after vis
 Verification for this checkpoint: 147 coach unit tests and 2 recorder tests passed. The exact saved replays above passed after each fix. The original six-case seed 41 baseline also passed after the fixes, with zero findings across all 48 selected actions. The final narrow seed 53 sweep passed in all three modes. `git diff --check` and JavaScript syntax checks passed.
 
 All four tasks in the 2026-11-28 plan are complete for Discover. Other Kibana applications were outside this click pass.
+
+## 2026-12-03 checkpoint: G-13, every launcher pack
+
+One gremlin session over the 14 scenarios the launcher lists. It is row G-13 of `../../plan-docs/KIBANA_QUEST.md`, which describes each finding in full. The launcher offers demonstration and guided practice only now (solo practice moved to Kibana Quest), so the session ran those two modes. `--mode challenge` still starts a challenge through the API handoff. Seeds 41 and 71, baseline and expanded scope, 2 episodes per mode, 8 actions, desktop 1280 × 800. That is 56 invocations, one at a time, in about 5 hours. **215 of 224 episodes passed. Each of the 9 that failed was fixed, and passes on replay or in a scripted live check.**
+
+| Pack | Seed 41 baseline | Seed 41 expanded | Seed 71 baseline | Seed 71 expanded |
+| --- | --- | --- | --- | --- |
+| `discover-time-window` | 4/4 | 4/4 | 4/4 | 3/4 |
+| `http-error-regression` | 4/4 | 4/4 | 4/4 | 4/4 |
+| `auth-rejection-surge` | 4/4 | 4/4 | 4/4 | 4/4 |
+| `deployment-version-regression` | 4/4 | 3/4 | 4/4 | 2/4 |
+| `rare-error-signature` | 4/4 | 4/4 | 4/4 | 3/4 |
+| `schema-drift-data-quality` | 4/4 | 4/4 | 4/4 | 4/4 |
+| `log-pattern-noise-reduction` | 4/4 | 4/4 | 4/4 | 3/4 |
+| `active-alert-triage` | 4/4 | 4/4 | 4/4 | 4/4 |
+| `dashboard-drilldown-to-evidence` | 4/4 | 4/4 | 4/4 | 4/4 |
+| `dashboard-panel-inspection` | 4/4 | 4/4 | 4/4 | 4/4 |
+| `esql-top-failing-routes` | 3/4 | 3/4 | 4/4 | 4/4 |
+| `esql-before-after-deploy` | 4/4 | 3/4 | 4/4 | 4/4 |
+| `slow-dependency-trace` | 4/4 | 4/4 | 4/4 | 4/4 |
+| `trace-log-correlation` | 4/4 | 4/4 | 4/4 | 4/4 |
+
+Results are in `../recordings/gremlin/g13-s<seed>-<pack>-<scope>/`. The driver script, its one-line-per-invocation results and the invocation logs are in `../recordings/gremlin/g13-session/`.
+
+| Finding | Fix and check |
+| --- | --- |
+| Before the session: a guided `discover-time-window` learner hid the field list, and Show me could not find its field. | `revealField` brings back a hidden field list and clears a field type filter. [Replay](../recordings/gremlin/g13-replay-time-window) passed. |
+| (1) `deployment-version-regression`, guided, seed 41, expanded: Discover's More → Background searches failed with security off ("Failed to refresh the page!"). | `data.search.sessions.enabled: false` in `kibana/kibana.yml` hides the button. [Replay](../recordings/gremlin/g13-replay-deployment-bgsearch) passed. |
+| (2) `esql-top-failing-routes`, demonstration, seed 41, expanded: "Switch to Classic" left every later ES\|QL step waiting for the editor. | The earned search carries the ES\|QL query, and the coach writes it back through `_a`. [Replay](../recordings/gremlin/g13-replay-esql-expanded) passed. |
+| (3) `esql-top-failing-routes`, demonstration, seed 41, baseline: "result card shown while Discover was still searching". | A runner false positive: the gremlin started that search. The runner now notes it (`learnerActedAt`). [Replay](../recordings/gremlin/g13-replay-esql-baseline) passed. |
+| (4) `esql-before-after-deploy`, demonstration, seed 41, expanded: a pivot "not explained on the destination page". | A runner false positive: the gremlin went Home during the step. The runner now notes it (`learnerLeft`). [Replay](../recordings/gremlin/g13-replay-before-after) passed. |
+| (5) `discover-time-window`, guided, seed 71, expanded: the document panel's "Selected only" hid a field Show me pins. | The coach turns the switch off when a needed field has no row. [Replay](../recordings/gremlin/g13-replay-selected-only) passed. |
+| (6) `deployment-version-regression`, demonstration, seed 71, expanded: a removed column left two cards with nothing to ring. | The coach puts the column back where the run opened it. [Replay](../recordings/gremlin/g13-replay-deployment-s71-0) passed. |
+| (7) The same pack, episode 1: a Try again after the gremlin typed into the date picker during the coach's window step. Its replay found the next card taking 11 s to appear while the field list was hidden. | The runner notes a retry when the gremlin used the step's own control (`sameControl`). The card now anchors on what hides the field, and the runner counts a coach button only when it is on screen. [Replay](../recordings/gremlin/g13-replay-deployment-s71-1b) passed, next card in 0.6 s. |
+| (8) `rare-error-signature`, demonstration, seed 71, expanded: hidden results (Panels visibility) left the Field statistics step retrying for 10 minutes. | The step shows the results first, and so do documents steps, from Field statistics too. [Replay](../recordings/gremlin/g13-replay-rare-s71-1) passed, plus a [scripted live check](../recordings/gremlin/g13-check-hidden-results). |
+| (9) `log-pattern-noise-reduction`, demonstration, seed 71, expanded: hidden results left two KQL cards with nothing to ring. | Result cards that read the results show them again first. [Replay](../recordings/gremlin/g13-replay-log-s71-1) passed, plus a scripted live check (`log-hidden.mjs` in the same folder). |
+
+Lessons for the next session:
+
+- A replay clicks the recorded points, so it may not recreate the gremlin's state (the hide-results click of finding 8 landed elsewhere on replay). Check what the replay's actions actually hit. When the state was not recreated, write a scripted live check. `g13-check-hidden-results/hidden-results.mjs` is the pattern. It starts the run through the handoff URL with the `incident_coach_*` parameters, since a bare investigation URL loads no coach. The coach card can cover the Kibana control, so the script dispatches the click.
+- To deploy a fix during a session, pause between invocations. The driver waits while its pause file exists. Wait for the running invocation with `pgrep -f "^node gremlin.mjs --scenario"`. The pattern must be anchored, or it matches its own shell.
+- Fixes to shared coach code made after a pack last ran need a final coach audit. G-13's was 16/16 for the seven Discover packs and `esql-top-failing-routes`, and 10/10 for the hidden packs that share code (`../recordings/audit/g13-final-discover`, `g13-final-hidden`).
+
+Verification: Python 260 tests, node 208 (coach and recorder), and the protocol check passed on the final code. Nothing from this checkpoint is committed yet.
+
+Not covered by G-13: the narrow 960 × 720 viewport, seeds other than 41 and 71, and challenge mode on the hidden packs.

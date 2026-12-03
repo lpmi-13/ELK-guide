@@ -139,6 +139,78 @@ test('demo and Show me restore a changed Discover search before presenting evide
   }
 });
 
+// A gremlin pressed "Query in ES|QL" during the first step of a data-view demonstration, and every later
+// step failed at each Try again: Top values and the KQL bar aren't there in ES|QL mode. A data-view step,
+// demonstrated or shown, takes Discover back to the data view, then puts the earned search back. A step
+// that switches to ES|QL itself is left in ES|QL.
+test('demo and Show me take a data-view step back from ES|QL before acting', async () => {
+  const earned = {baseline_time: {from: 'now-15m', to: 'now'}, time: {from: 'now-15m', to: 'now'}, query: null, filters: [], language: 'kql'};
+  const setUp = async (mode, view) => {
+    const demo = await makeDemo();
+    demo.client.mode = mode;
+    const order = [];
+    demo.view = view;
+    demo.adapter.readDiscoverUrlState = () => ({});
+    demo.adapter.currentView = () => demo.view;
+    demo.adapter.esqlInsteadOfDataView = (state, command) => demo.view.language === 'esql' && state?.language === 'kql' && command?.type !== 'switch_query_language';
+    demo.adapter.leaveEsql = async () => { order.push(['leave']); demo.view = {language: 'kql', query: '', filters: [], time_from: 'now-15m', time_to: 'now'}; };
+    demo.adapter.restoreDiscoverState = (_state, options) => { order.push(['restore', options]); return true; };
+    demo.adapter.resultsSettled = async () => { order.push(['settled']); };
+    demo.adapter.perform = async () => { order.push(['perform']); return null; };
+    return {demo, order};
+  };
+  const play = async (demo, command) => {
+    if (command.mode === 'guided') command.walkthrough = {narration: '', reasoning: '', evidence: '', learning_focus: [], evidence_focus: null};
+    await demo.client.onCommand(command);
+    if (command.mode === 'demonstration') demo.clock.advance(5000);
+    else demo.coach.onDemonstrate();
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+  };
+  const inEsql = () => ({language: 'esql', query: 'FROM lab-run-x', filters: [], time_from: 'now-15m', time_to: 'now'});
+  for (const mode of ['demonstration', 'guided']) {
+    const {demo, order} = await setUp(mode, inEsql());
+    await play(demo, {command_id: `${mode}-isolate`, step_id: 'isolate', mode, type: 'filter_top_value', target: 'kibana.field_list',
+      narration: 'Keep the failures', value: {field: 'event.outcome', value: 'failure'}, restore_state: earned});
+    assert.deepEqual(order, [['leave'], ['restore', {includeTime: true}], ['settled'], ['perform']], mode);
+    assert.ok(demo.calls.phases.some(text => /uses the data view, not ES\|QL/.test(text)), mode);
+
+    const own = await setUp(mode, inEsql());
+    await play(own.demo, {command_id: `${mode}-switch`, step_id: 'switch', mode, type: 'switch_query_language', target: 'kibana.esql_switch',
+      narration: 'Switch to ES|QL', value: {language: 'esql'}, restore_state: earned});
+    assert.deepEqual(own.order, [['perform']], mode);
+  }
+});
+
+// And the other way: a gremlin pressed "Switch to Classic" while an ES|QL pack's switch step had its result
+// card up, and the next step waited for the ES|QL editor at every Try again. An ES|QL step, demonstrated or
+// shown, runs the earned ES|QL query again, then puts the earned window back.
+test('demo and Show me take an ES|QL step back from the data view before acting', async () => {
+  const earned = {baseline_time: {from: 'now-1h', to: 'now'}, time: null, query: null, filters: [], language: 'esql', esql: 'FROM lab-run-x'};
+  for (const mode of ['demonstration', 'guided']) {
+    const demo = await makeDemo();
+    demo.client.mode = mode;
+    const order = [];
+    demo.view = {language: 'kql', query: '', filters: [], time_from: 'now-1h', time_to: 'now'};
+    demo.adapter.readDiscoverUrlState = () => ({});
+    demo.adapter.currentView = () => demo.view;
+    demo.adapter.esqlInsteadOfDataView = () => false;
+    demo.adapter.dataViewInsteadOfEsql = state => demo.view.language !== 'esql' && state?.language === 'esql';
+    demo.adapter.returnToEsql = async state => { order.push(['return', state.esql]); demo.view = {language: 'esql', query: state.esql, filters: [], time_from: 'now-1h', time_to: 'now'}; };
+    demo.adapter.restoreDiscoverState = (_state, options) => { order.push(['restore', options]); return true; };
+    demo.adapter.resultsSettled = async () => { order.push(['settled']); };
+    demo.adapter.perform = async () => { order.push(['perform']); return null; };
+    const command = {command_id: `${mode}-rank`, step_id: 'rank', mode, type: 'enter_esql', target: 'kibana.esql_editor',
+      narration: 'Rank the routes', value: {query: 'FROM lab-run-x | STATS n = COUNT(*) BY url.path'}, restore_state: earned};
+    if (mode === 'guided') command.walkthrough = {narration: '', reasoning: '', evidence: '', learning_focus: [], evidence_focus: null};
+    await demo.client.onCommand(command);
+    if (mode === 'demonstration') demo.clock.advance(5000);
+    else demo.coach.onDemonstrate();
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    assert.deepEqual(order, [['return', 'FROM lab-run-x'], ['restore', {timeOnly: true}], ['settled'], ['perform']], mode);
+    assert.ok(demo.calls.phases.some(text => /uses ES\|QL, not the data view/.test(text)), mode);
+  }
+});
+
 test('a paused demo reconnect shows Resume before restarting the current action', async () => {
   const demo = await makeDemo();
   demo.client.mode = 'demonstration';

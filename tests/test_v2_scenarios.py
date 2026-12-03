@@ -151,13 +151,21 @@ class ScenarioV2Tests(unittest.TestCase):
         self.assertTrue(goals["contrast"]["empty_result_expected"])
         self.assertIn("schema.route_present: true and ${param.facet.field}", goals["contrast"]["reference_action"]["arguments"])
 
-    def test_esql_deployment_comparison_calculates_errors_and_latency(self):
+    def test_esql_release_comparison_charts_each_release_failure_rate_by_minute(self):
+        # The pack's skills claim time bucketing and conditional aggregation: its query groups by a BUCKET
+        # of @timestamp and by release, counts failures with an inline WHERE, and works out the rate with
+        # EVAL, so Discover draws one bar per release per minute (verified 9.5.2: a Lens xyVisChart).
         pack = ROOT / "learning/scenarios/esql-before-after-deploy"
         playbook = expand_descriptor(ROOT / "learning", "playbook", json.loads((pack / "playbook.json").read_text()))
         isolate = next(goal for goal in playbook["goals"] if goal["id"] == "isolate")
         query = isolate["reference_action"]["arguments"]
         self.assertIn('failures = COUNT(*) WHERE event.outcome == "failure"', query)
-        self.assertIn('PERCENTILE(event.duration, 95)', query)
+        self.assertIn("BY minute = BUCKET(@timestamp, 1 minute), service.version", query)
+        self.assertIn("EVAL failure_rate = ROUND(100.0 * failures / requests, 1)", query)
+        self.assertEqual(isolate["demonstration"]["evidence_focus"], {"kind": "registered", "names": ["kibana.esql_chart"]})
+        guided = isolate["accepts"][0]["validators"][0]
+        self.assertEqual(guided["kind"], "query_contains")
+        self.assertLessEqual({"BUCKET", "EVAL", "service.version"}, set(guided["fields"]))
 
     def test_goal_inserts_splice_new_goals_relative_to_the_template(self):
         from contracts import expand_descriptor as expand

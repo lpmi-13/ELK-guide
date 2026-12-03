@@ -855,6 +855,13 @@ def restore_state(session):
         "time": None,
         "filters": [],
         "query": None,
+        # Every pack opens on a data view (or a page that isn't Discover). A step that switches Discover to
+        # ES|QL makes it "esql", so the coach can bring a data-view step back from ES|QL mode.
+        "language": "kql",
+        # The ES|QL query the earlier steps left in the editor: Discover's own opening query once a step
+        # switched, the step's pipeline once one ran. A learner's "Switch to Classic" during an ES|QL
+        # demonstration left every later step failing at each Try again, and the coach puts this back.
+        "esql": None,
     }
     for goal in playbook_goals(session):
         if goal["id"] not in session["completed_goals"]:
@@ -891,6 +898,19 @@ def apply_reference(state, goal, session):
         state["filters"].append({"field": value["field"], "value": value.get("value"), "negate": negate})
     elif command in {"enter_kql", "enter_query"}:
         state["query"] = value.get("query", "") if isinstance(value, dict) else str(value or "")
+        if command == "enter_kql":
+            state["language"] = "kql"
+    elif command == "switch_query_language":
+        language = value.get("language", "esql") if isinstance(value, dict) else "esql"
+        state["language"] = "esql" if str(language).casefold() == "esql" else "kql"
+        if state["language"] == "esql":
+            # What Discover 9.5.2 writes in the editor on the switch: the run's data view's index.
+            state["esql"] = f"FROM lab-{session['run_id']}"
+    elif command == "enter_esql":
+        state["language"] = "esql"
+        query = value.get("query") if isinstance(value, dict) else value
+        if query:
+            state["esql"] = str(query)
     return state
 
 

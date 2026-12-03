@@ -74,11 +74,64 @@ class GuidedFeedbackTests(unittest.TestCase):
         self.session.update({"paused": False, "last_command_sequence": 0, "policy": {"show_narration": True}})
         self.session["completed_goals"] = {"scope"}
         state = server.next_command(self.session)["restore_state"]
-        self.assertEqual(state, {"baseline_time": {"from": "now-1h", "to": "now"}, "time": {"from": "now-10m", "to": "now"}, "filters": [], "query": None})
+        self.assertEqual(state, {"baseline_time": {"from": "now-1h", "to": "now"}, "time": {"from": "now-10m", "to": "now"}, "filters": [], "query": None, "language": "kql", "esql": None})
         self.session["completed_goals"] = {"scope", "isolate"}
         self.session["pending_command"] = None
         state = server.next_command(self.session)["restore_state"]
         self.assertEqual(state["filters"], [{"field": "http.response.status_code", "value": "503", "negate": False}])
+
+    # A learner who pressed "Query in ES|QL" during a data-view step left every later step failing: the
+    # coach couldn't tell that the step expects the data view. The earned search now says which language
+    # the earlier steps left Discover in, and an ES|QL pack's steps after its switch stay in ES|QL.
+    def test_the_earned_search_names_the_query_language_the_earlier_steps_left(self):
+        self.session["playbook"]["goals"] = [
+            {"id": "switch", "requires": [], "accepts": [], "reference_action": {"command": "switch_query_language", "arguments": {"language": "esql"}}},
+            {"id": "rank", "requires": ["switch"], "accepts": [], "reference_action": {"command": "enter_esql", "arguments": {"query": "FROM lab-x"}}},
+            {"id": "read", "requires": ["rank"], "accepts": [], "reference_action": {"command": "inspect_field", "arguments": {"field": "url.path"}}},
+            {"id": "submit", "requires": ["read"], "accepts": [], "reference_action": {"command": "request_answer"}},
+        ]
+        self.session.update({"paused": False, "last_command_sequence": 0, "policy": {"show_narration": True}, "completed_goals": set()})
+        command = server.next_command(self.session)
+        self.assertEqual((command["type"], command["restore_state"]["language"], command["result_state"]["language"]), ("switch_query_language", "kql", "esql"))
+        for done in ("switch", "rank"):
+            self.session["completed_goals"].add(done)
+            self.session["pending_command"] = None
+            command = server.next_command(self.session)
+            self.assertEqual((command["restore_state"]["language"], command["result_state"]["language"]), ("esql", "esql"))
+
+        self.session["playbook"]["goals"] = [
+            {"id": "scope", "requires": [], "accepts": [], "reference_action": {"command": "set_time_range", "arguments": {"from": "now-10m", "to": "now"}}},
+            {"id": "narrow", "requires": ["scope"], "accepts": [], "reference_action": {"command": "enter_kql", "arguments": {"query": "event.outcome: failure"}}},
+            {"id": "submit", "requires": ["narrow"], "accepts": [], "reference_action": {"command": "request_answer"}},
+        ]
+        self.session.update({"completed_goals": {"scope"}, "pending_command": None})
+        command = server.next_command(self.session)
+        self.assertEqual((command["restore_state"]["language"], command["result_state"]["language"]), ("kql", "kql"))
+        self.assertEqual(command["result_state"]["query"], "event.outcome: failure")
+
+    # A learner's "Switch to Classic" during an ES|QL demonstration left every later step failing at each
+    # Try again. The earned search carries the ES|QL query the earlier steps left in the editor, so the
+    # coach can run it again: Discover's own opening query after the switch, the step's pipeline after it.
+    def test_the_earned_search_carries_the_es_ql_query_the_earlier_steps_left(self):
+        self.session["playbook"]["goals"] = [
+            {"id": "switch", "requires": [], "accepts": [], "reference_action": {"command": "switch_query_language", "arguments": {"language": "esql"}}},
+            {"id": "rank", "requires": ["switch"], "accepts": [], "reference_action": {"command": "enter_esql", "arguments": {"query": "FROM lab-x | STATS n = COUNT(*) BY url.path"}}},
+            {"id": "read", "requires": ["rank"], "accepts": [], "reference_action": {"command": "inspect_field", "arguments": {"field": "url.path"}}},
+            {"id": "submit", "requires": ["read"], "accepts": [], "reference_action": {"command": "request_answer"}},
+        ]
+        self.session.update({"paused": False, "last_command_sequence": 0, "policy": {"show_narration": True}, "completed_goals": set()})
+        command = server.next_command(self.session)
+        opening = f"FROM lab-{self.session['run_id']}"
+        self.assertEqual((command["restore_state"]["esql"], command["result_state"]["esql"]), (None, opening))
+        self.session["completed_goals"].add("switch")
+        self.session["pending_command"] = None
+        command = server.next_command(self.session)
+        self.assertEqual((command["type"], command["restore_state"]["esql"]), ("enter_esql", opening))
+        self.assertEqual(command["result_state"]["esql"], "FROM lab-x | STATS n = COUNT(*) BY url.path")
+        self.session["completed_goals"].add("rank")
+        self.session["pending_command"] = None
+        command = server.next_command(self.session)
+        self.assertEqual(command["restore_state"]["esql"], "FROM lab-x | STATS n = COUNT(*) BY url.path")
 
     def test_feedback_counts_requests_and_distinct_helped_steps(self):
         self.session["actions"] = [

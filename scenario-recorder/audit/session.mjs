@@ -16,6 +16,19 @@ const COVER_GRACE_MS = 1500;
 // Steps whose action is to read what is on screen: the coach points, and pressing anything would be wrong.
 const READ_STEPS = [command => command.message.type === 'inspect_field' && command.message.target === 'kibana.esql_first_result'];
 
+// The gremlin actions that use the control a step works: the date picker for a window, the query bar for
+// a query, the field list and filter pills for a filter or a field's Top values.
+const STEP_CONTROLS = [
+  [['set_time_range'], action => action.kind === 'time_window' || /date|time|quickSelect|superDatePicker/i.test(action.subject)],
+  [['enter_kql', 'enter_esql', 'switch_query_language'], action => ['query', 'query_focus'].includes(action.kind) || /queryInput|ESQLEditor|esql|classic-mode|text-based-language/i.test(action.subject)],
+  [['add_filter', 'filter_top_value', 'set_filter_inclusion', 'filter_field_present', 'open_field_statistics', 'inspect_field', 'add_column', 'remove_column'],
+    action => /^field-|fieldToggle|dscFieldList|fieldList|filter|pill/i.test(action.subject)],
+];
+
+export function sameControl(type, action) {
+  return STEP_CONTROLS.some(([types, uses]) => types.includes(type) && uses(action));
+}
+
 export class LearnerTab {
   constructor(context, record, spec) {
     this.context = context;
@@ -30,6 +43,9 @@ export class LearnerTab {
     this.lastState = null;
     this.covering = new Map();
     this.networkFailures = [];
+    // When a gremlin last acted on the page (0 in the audit, which has no gremlin), and what it used.
+    this.learnerActedAt = 0;
+    this.gremlinActions = [];
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -217,7 +233,10 @@ export class LearnerTab {
     else if (!command.rings && !command.resultChecked) this.record.note(`${step}: the result card closed before it was read, so its rings weren't checked`);
     else if (!command.rings) this.record.fail('result_rings_nothing', `${step}: the result card ringed nothing on the page`);
     for (const problem of command.resultChecks || []) this.record.fail('result_not_on_screen', `${step}: ${problem}`);
-    if (command.apps.size > 1 && !command.resultOnDestination) this.record.fail('pivot_result_not_on_destination', `${step}: the step changed pages but its result was not explained on the destination page`);
+    if (command.apps.size > 1 && !command.resultOnDestination) {
+      if (command.learnerLeft) this.record.note(`${step}: the learner went to another page during the step, so it wasn't judged as a pivot`);
+      else this.record.fail('pivot_result_not_on_destination', `${step}: the step changed pages but its result was not explained on the destination page`);
+    }
   }
 
   async inspect(state) {
@@ -237,11 +256,20 @@ export class LearnerTab {
     // can come before the runner has noticed the navigation itself (a gremlin left for Stack Management
     // mid-step, and the retry was read 0.8 s before the runner recorded the navigation).
     if (this.inRoute && command?.message.mode === 'demonstration' && state.page?.url && !this.inRoute(state.page.url)) this.leftDuringAction = Date.now();
-    const retryAfterLeaving = this.leftDuringAction && Date.now() - this.leftDuringAction < 20000 && /needs another attempt/i.test(state.status?.text || '');
-    if (state.status?.error && state.status.text && !this.expectErrors && !retryAfterLeaving) this.record.fail('coach_error', `the coach reported an error: ${state.status.text}`);
+    const retry = /needs another attempt/i.test(state.status?.text || '');
+    const retryAfterLeaving = this.leftDuringAction && Date.now() - this.leftDuringAction < 20000 && retry;
+    // Or the gremlin used the very control the step works while the coach was using it: it picked "Last 1
+    // minute" and "Last 1 hour" while the coach typed a start in the date box, which went each time. Asking
+    // to try again is the coach's answer to that too. A step that fails again still ends the run unfinished.
+    const retryAfterInterfering = retry && command?.message.mode === 'demonstration'
+      && this.gremlinActions.some(action => Date.now() - action.at < 20000 && sameControl(command.message.type, action));
+    if (state.status?.error && state.status.text && !this.expectErrors && !retryAfterLeaving && !retryAfterInterfering) this.record.fail('coach_error', `the coach reported an error: ${state.status.text}`);
     else if (retryAfterLeaving && !this.notedRetry) {
       this.notedRetry = true;
       this.record.note('the coach asked to try its step again after the page was left while it acted');
+    } else if (retryAfterInterfering && !this.notedInterference) {
+      this.notedInterference = true;
+      this.record.note(`${command.message.step_id}: the coach asked to try its step again after the learner used the same control while it acted`);
     }
     if (command) {
       command.apps.add(appOf(state.page.url));
@@ -288,7 +316,11 @@ export class LearnerTab {
     const problems = [];
     const {message, value} = command;
     const url = decodeURIComponent(state.page.url);
-    if (state.page.busy) problems.push('the result card was shown while Discover was still searching');
+    // A gremlin that changed the page after the card appeared (its window, its query) started that search
+    // itself: a demonstration card judged 1.2 s after it appeared caught Discover running the search for a
+    // window the gremlin had just picked.
+    if (state.page.busy && this.learnerActedAt > command.resultAt) this.record.note(`${message.step_id}: Discover was searching for a change the learner made after the result card appeared`);
+    else if (state.page.busy) problems.push('the result card was shown while Discover was still searching');
     if (message.type === 'set_time_range' && value?.from && appOf(state.page.url) === 'discover' && !url.includes(value.from)) problems.push(`the window does not start at ${value.from}`);
     if (message.type === 'enter_kql' && typeof value === 'string' && state.page.queryBar !== null && state.page.queryBar.trim() !== value.trim()) problems.push(`the query bar shows ${JSON.stringify(state.page.queryBar)}, not ${JSON.stringify(value)}`);
     if (['add_filter', 'filter_top_value'].includes(message.type) && value?.value !== undefined && !state.page.pills.some(text => text.includes(String(value.value)))) problems.push(`no filter pill for ${value.field}: ${value.value}`);

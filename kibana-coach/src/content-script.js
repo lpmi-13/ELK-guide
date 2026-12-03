@@ -232,8 +232,8 @@ function startIncidentCoach() {
   // values read in one step and filtered from in the next) keeps it open rather than closing it only
   // to open it again.
   async function showResult(command, signal) {
-    if (command.result_state && searchDiffersFrom(command.result_state)) {
-      await restoreSearch(command.result_state, signal);
+    if (command.result_state && searchDiffersFrom(command.result_state, command)) {
+      await restoreSearch(command.result_state, signal, command);
     }
     if (command.type === 'set_time_range') await adapter.restoreHistogram?.(coach, signal);
     if (adapter.resultViewDiffers?.(command)) await restoreResultView(command, signal);
@@ -249,7 +249,7 @@ function startIncidentCoach() {
     let timer = null;
     let restoring = null;
     let repairError = null;
-    const searchChanged = () => command.result_state && searchDiffersFrom(command.result_state);
+    const searchChanged = () => command.result_state && searchDiffersFrom(command.result_state, command);
     const viewChanged = () => searchChanged() || (command.type === 'set_time_range' && adapter.histogramHidden?.())
       || Boolean(adapter.resultViewDiffers?.(command));
     const repair = async () => {
@@ -258,7 +258,7 @@ function startIncidentCoach() {
       restoring = (async () => {
         coach.setAdvancePending(true);
         try {
-          if (searchChanged()) await restoreSearch(command.result_state, signal);
+          if (searchChanged()) await restoreSearch(command.result_state, signal, command);
           if (command.type === 'set_time_range') await adapter.restoreHistogram?.(coach, signal);
           if (adapter.resultViewDiffers?.(command)) await restoreResultView(command, signal);
           const refreshed = await adapter.findEvidence(command, signal);
@@ -360,8 +360,8 @@ function startIncidentCoach() {
       }
       // A learner can change the query, filters or time while the demonstration reads its goal
       // card, or just before pressing Show me. Start the visible action from the earned search.
-      if ((walkthrough || command.mode === 'demonstration') && command.restore_state && searchDiffersFrom(command.restore_state)) {
-        await restoreSearch(command.restore_state, controller.signal);
+      if ((walkthrough || command.mode === 'demonstration') && command.restore_state && searchDiffersFrom(command.restore_state, command)) {
+        await restoreSearch(command.restore_state, controller.signal, command);
       }
       // A learner may have opened an unrelated field menu while the goal card was being read.
       // Clear it before the coach acts so it cannot crowd the result's evidence on a narrow page.
@@ -422,11 +422,15 @@ function startIncidentCoach() {
 
   // A demonstrated step starts from the search the earlier steps established (restore_state).
   // An unrelated query, pill or window can otherwise leave its evidence card describing absent data.
-  function searchDiffersFrom(state) {
+  function searchDiffersFrom(state, command = null) {
     if (!state || !adapter.readDiscoverUrlState?.()) return false;
     const view = adapter.currentView() || {};
     const time = state.time || state.baseline_time || {};
     const sameTime = (!time.from || view.time_from === time.from) && (!time.to || view.time_to === time.to);
+    // A step that works in the data view can't run in ES|QL mode (a learner's "Query in ES|QL").
+    if (adapter.esqlInsteadOfDataView?.(state, command)) return true;
+    // And an ES|QL step can't run on a data view (a learner's "Switch to Classic").
+    if (adapter.dataViewInsteadOfEsql?.(state)) return true;
     // The URL restore below handles Discover's KQL editor; ES|QL has a separate Monaco editor, whose query
     // stays as it is. Its window is still the incident's: a gremlin run chose the last minute before Show
     // me, and the ranking it then ran over one minute couldn't complete the step.
@@ -440,10 +444,17 @@ function startIncidentCoach() {
     return !((view.query || '').trim() === (state.query || '').trim() && pills.length === expected.length && expected.every(same) && sameTime);
   }
 
-  async function restoreSearch(state, signal) {
-    coach.showTarget(null, 'Putting the investigation search back so the evidence is visible…');
+  async function restoreSearch(state, signal, command = null) {
+    const leaveEsql = Boolean(adapter.esqlInsteadOfDataView?.(state, command));
+    const returnEsql = !leaveEsql && Boolean(adapter.dataViewInsteadOfEsql?.(state));
+    coach.showTarget(null, leaveEsql ? 'This step uses the data view, not ES|QL. Switching Discover back…'
+      : returnEsql ? 'This step uses ES|QL, not the data view. Switching Discover back…'
+        : 'Putting the investigation search back so the evidence is visible…');
     adapter.performing = true;
     try {
+      // Back to the run's data view (or to ES|QL) first, then its earned query, filters and window as below.
+      if (leaveEsql) await adapter.leaveEsql(signal);
+      if (returnEsql) await adapter.returnToEsql(state, signal);
       const esql = (adapter.currentView() || {}).language === 'esql';
       adapter.restoreDiscoverState(state, esql ? {timeOnly: true} : {includeTime: true});
       await adapter.resultsSettled(signal, {grace: 1200});

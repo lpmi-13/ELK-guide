@@ -56,6 +56,9 @@ DECLARED_DISTRACTORS = {
     "cpu-saturation": "checkout-01",
     "capacity-throughput-saturation": "120 requests/second",
     "active-alert-triage": "recovered",
+    # The release the new one replaced: it serves in the same minutes and fails none of its requests.
+    # A declared answer may name a drawn value; it is read with the run's parameters.
+    "esql-before-after-deploy": "${param.release.current}",
     # The field the query itself fixed: it shows one value in Field statistics only because the search
     # asked for it (the pack's inspect step says so).
     "schema-drift-data-quality": "schema.route_present: false",
@@ -247,7 +250,7 @@ def distractor_values(manifest, finding):
         if str(value) == str(finding):
             values += [str(other) for event in seeded.get("distractors") or [] if (other := lookup(event, path)) is not None and str(other) != str(finding)]
     if manifest["template_id"] in DECLARED_DISTRACTORS:
-        values.append(DECLARED_DISTRACTORS[manifest["template_id"]])
+        values.append(str(controller._apply_parameters(DECLARED_DISTRACTORS[manifest["template_id"]], parameters)))
     return list(dict.fromkeys(values))
 
 

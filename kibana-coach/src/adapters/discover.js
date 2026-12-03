@@ -5,6 +5,38 @@ function cssEscape(value) {
   return String(value).replace(/['\\]/g, '\\$&');
 }
 
+// What hides `field` from the field list, as the control a step on that field starts with (see
+// revealField): the hidden list's Show button, a field search with text in it, or a field type filter.
+// Null when the field shows, or when nothing known hides it (the list may still be loading).
+function fieldListObstacle(field) {
+  const escaped = cssEscape(field);
+  const fieldShown = [...document.querySelectorAll(`[data-test-subj='field-${escaped}-showDetails'], [data-test-subj='dscFieldListPanelField-${escaped}']`)]
+    .some(node => node.getClientRects().length && !node.closest?.('[inert]'));
+  if (fieldShown) return null;
+  const onScreen = node => (node?.getClientRects().length ? node : null);
+  const search = document.querySelector("[data-test-subj='fieldListFiltersFieldSearch']");
+  if (!search) return onScreen(document.querySelector("[data-test-subj='dscShowSidebarButton']"));
+  if (search.value) return onScreen(search);
+  const types = document.querySelector("[data-test-subj='fieldListFiltersFieldTypeFilterToggle']");
+  return Number(types?.querySelector('.euiNotificationBadge')?.textContent?.trim() || 0) > 0 ? onScreen(types) : null;
+}
+
+// Discover's "Show results" button when a learner hid the results (Panels visibility), else null.
+function hiddenResults() {
+  const show = document.querySelector("[data-test-subj='dscShowTableButton']");
+  return show?.getClientRects().length ? show : null;
+}
+
+// Discover's app state (`_a`) as the page's URL holds it, or null off Discover or when it can't be read.
+function discoverApp() {
+  const hash = location.hash || '';
+  const at = hash.indexOf('?');
+  if (at < 0 || !/\/app\/discover/.test(location.pathname)) return null;
+  const part = hash.slice(at + 1).split('&').find(item => item.startsWith('_a='));
+  if (!part) return null;
+  try { return KibanaRison.parse(decodeURIComponent(part.slice(3))); } catch (_error) { return null; }
+}
+
 // Poll for a field-scoped selector the registry does not hold. Accepts one selector or an ordered
 // list, and returns the first that resolves, trying them in PRIORITY order every poll — unlike a
 // comma-joined querySelector, which returns whichever match comes first in DOCUMENT order. That
@@ -35,9 +67,32 @@ async function revealField(host, coach, timingScale, signal, field) {
     `[data-test-subj='field-${escaped}-showDetails'], [data-test-subj='dscFieldListPanelField-${escaped}'], [data-test-subj='fieldToggle-${escaped}']`
   )].some(node => node.getClientRects().length && !node.closest?.('[inert]'));
   if (fieldVisible()) return;
+  // A learner can hide the whole field list (Discover's Panels visibility, `dscHideSidebarButton`). A
+  // gremlin did, and Show me then failed at every attempt on a step that previews a field. Verified
+  // 9.5.2: `dscShowSidebarButton` takes its place and brings the list back.
+  const showList = document.querySelector("[data-test-subj='dscShowSidebarButton']");
+  if (showList?.getClientRects().length && !document.querySelector("[data-test-subj='fieldListFiltersFieldSearch']")) {
+    await host.pointAt(showList, coach, timingScale, signal, 'Show the field list to find this field.', {activate: true, hold: false});
+    await waitForSelector("[data-test-subj='fieldListFiltersFieldSearch']", 5000, signal).catch(() => null);
+    if (fieldVisible()) return;
+  }
   const search = document.querySelector("[data-test-subj='fieldListFiltersFieldSearch']");
   if (search?.value) {
     host.setNativeValue(search, '');
+    await host.wait(100, signal);
+  }
+  if (fieldVisible()) return;
+  // Or keep only some field types: the type filter's badge counts the types chosen, and its popover has
+  // Clear all (verified 9.5.2: `fieldListFiltersFieldTypeFilterClearAll`). A reload clears both.
+  const types = document.querySelector("[data-test-subj='fieldListFiltersFieldTypeFilterToggle']");
+  if (Number(types?.querySelector('.euiNotificationBadge')?.textContent?.trim() || 0) > 0) {
+    if (types.getAttribute('aria-expanded') !== 'true') {
+      await host.pointAt(types, coach, timingScale, signal, 'Open the field type filter.', {activate: true, hold: false});
+    }
+    const clear = await waitForSelector("[data-test-subj='fieldListFiltersFieldTypeFilterClearAll']", 3000, signal).catch(() => null);
+    if (clear) await host.pointAt(clear, coach, timingScale, signal, 'Clear the field type filter, so every field shows.', {activate: true, hold: false});
+    await host.wait(100, signal);
+    if (types.getAttribute('aria-expanded') === 'true') types.click();
     await host.wait(100, signal);
   }
   if (fieldVisible()) return;
@@ -71,6 +126,11 @@ globalThis.KibanaApplicationAdapters.push({
   async showFieldStatistics(command, host, coach, timingScale, signal) {
     const result = {type: 'field_statistics_opened', details: {view: 'field_statistics'}, state_after: {}};
     if (!this.fieldStatisticsShown()) {
+      // A learner can hide the results (Panels visibility). Verified 9.5.2: neither the Documents nor the
+      // Field statistics tab is drawn then, only `dscShowTableButton`. A gremlin hid them, and the step
+      // waited for the tab at every Try again.
+      const hidden = hiddenResults();
+      if (hidden) await host.pointAt(hidden, coach, timingScale, signal, 'Show the results table.', {activate: true, hold: false});
       const tab = await waitForSelector("[data-test-subj='dscViewModeFieldStatsButton']", 20000, signal);
       await host.pointAt(tab, coach, timingScale, signal, 'Switch from Documents to Field statistics.', {activate: true});
     }
@@ -80,18 +140,21 @@ globalThis.KibanaApplicationAdapters.push({
 
   // Back to the documents from Field statistics, so a result row can be opened.
   async showDocuments(host, coach, timingScale, signal) {
+    // Discover can hide the results while leaving the histogram visible, and then draws neither the
+    // Documents nor the Field statistics tab. Show them through Kibana's own control first, and wait for
+    // the view they come back in, so a learner who hid them on Field statistics is switched back too.
+    const hidden = hiddenResults();
+    if (hidden) {
+      await host.pointAt(hidden, coach, timingScale, signal, 'Show the results table.', {activate: true, hold: false});
+      await waitForSelector(["[data-test-subj='dataVisualizerTableContainer']", "[data-test-subj='docTableExpandToggleColumn']"], 8000, signal)
+        .catch(error => { if (error.name === 'AbortError') throw error; });
+    }
     const switched = this.fieldStatisticsShown();
     if (switched) {
       const tab = await waitForSelector("[data-test-subj='dscViewModeDocumentButton']", 8000, signal);
       await host.pointAt(tab, coach, timingScale, signal, 'Switch back to Documents.', {activate: true, hold: false});
     }
-    // Discover can collapse the entire table while leaving the histogram visible.
-    // Restore it through Kibana's own Show table control before resolving a row.
-    const show = document.querySelector("[data-test-subj='dscShowTableButton']");
-    if (show?.getClientRects().length) {
-      await host.pointAt(show, coach, timingScale, signal, 'Show the documents table.', {activate: true, hold: false});
-    }
-    if (switched || show) await host.waitFor('kibana.first_result', 15000, signal);
+    if (switched || hidden) await host.waitFor('kibana.first_result', 15000, signal);
   },
 
   // Open the documents just before and after the open event (verified 9.5.2: the document's
@@ -248,6 +311,8 @@ globalThis.KibanaApplicationAdapters.push({
       return host.waitForNaming('kibana.esql_first_result', command.value?.value, signal);
     }
     if (command.type === 'set_filter_inclusion') return host.findFilterPill(command.value?.field, command.value?.value);
+    // A step on the results starts by showing them again when they are hidden, so that is the anchor.
+    if (['show_field_statistics', 'expand_document', 'sort_column', 'add_column', 'remove_column'].includes(command.type) && hiddenResults()) return hiddenResults();
     if (command.type === 'show_field_statistics') return waitForSelector("[data-test-subj='dscViewModeFieldStatsButton']", 8000, signal);
     // A step on the documents table starts from Field statistics by switching back, so that switch is
     // what the card keeps clear of: the table's own headers and rows aren't on the page yet.
@@ -257,6 +322,13 @@ globalThis.KibanaApplicationAdapters.push({
     if (command.type === 'open_surrounding_documents' && host.resolve('kibana.doc_viewer')) {
       return [...document.querySelectorAll("[data-test-subj='docViewerFlyout'] [data-test-subj='docTableRowAction']")]
         .find(node => /surrounding/i.test(node.getAttribute('aria-label') || node.textContent || '')) || null;
+    }
+    // A step on a field the field list hides (a learner hid the list, typed a search, or kept some field
+    // types) starts by bringing it back, so that control is what the card keeps clear of. Waiting for the
+    // field instead kept a demonstration's next card off the page for 11 s while the list was hidden.
+    if (['filter_top_value', 'filter_field_present', 'open_field_statistics', 'inspect_field', 'add_column', 'remove_column'].includes(command.type) && command.value?.field) {
+      const obstacle = fieldListObstacle(command.value.field);
+      if (obstacle) return obstacle;
     }
     if (['filter_top_value', 'filter_field_present'].includes(command.type) && command.value?.field) {
       const escaped = cssEscape(command.value.field);
@@ -290,6 +362,139 @@ globalThis.KibanaApplicationAdapters.push({
       await host.pointAt(show, coach, timingScale, signal, 'Show the results table.', {activate: true, hold: false});
       await host.wait(500, signal);
     }
+  },
+
+  // The run's opening Discover view as `_a` state: the run's data view, with the columns and sort it
+  // opened with, no query and no filters. The run's saved search (the `#/view/<id>` of the page the run
+  // opened on, kept by kibana-bootstrap as `home`) holds its data view in its references and its columns
+  // and sort in its first tab, and the opening page's own `_a` can set the columns. Without a saved
+  // search, the Space's data view for the run (titled `lab-<run id>`) is used.
+  async openingDataView() {
+    let config = null;
+    try { config = JSON.parse(sessionStorage.getItem('incident-coach:auto-connect') || 'null'); } catch (_error) { config = null; }
+    let home = null;
+    try { home = new URL(config?.home || '', location.origin); } catch (_error) { home = null; }
+    const [route = '', query = ''] = (home?.hash || '').slice(1).split('?');
+    let opening = {};
+    try { opening = KibanaRison.parse(new URLSearchParams(query).get('_a') || '()') || {}; } catch (_error) { opening = {}; }
+    const space = location.pathname.match(/^\/s\/[^/]+/)?.[0] || '';
+    const read = async path => {
+      try {
+        const response = await fetch(`${space}${path}`, {credentials: 'same-origin'});
+        return response.ok ? await response.json() : null;
+      } catch (_error) { return null; }
+    };
+    let dataViewId = null;
+    let saved = {};
+    const savedSearch = /^\/view\/([^/?]+)/.exec(route)?.[1];
+    if (savedSearch) {
+      const search = await read(`/api/saved_objects/search/${encodeURIComponent(savedSearch)}`);
+      dataViewId = (search?.references || []).find(item => item.type === 'index-pattern')?.id || null;
+      const tab = search?.attributes?.tabs?.[0]?.attributes || search?.attributes || {};
+      saved = {columns: tab.columns, sort: tab.sort};
+    }
+    if (!dataViewId) {
+      const views = (await read('/api/data_views'))?.data_view || [];
+      dataViewId = (views.find(view => view.title === `lab-${config?.runId}`) || (views.length === 1 ? views[0] : null))?.id || null;
+    }
+    if (!dataViewId) return null;
+    const app = {...saved, ...opening, dataSource: {dataViewId, type: 'dataView'}, filters: [], query: {language: 'kuery', query: ''}};
+    for (const key of Object.keys(app)) if (app[key] == null) delete app[key];
+    return app;
+  },
+
+  // The columns a result card names (a `table_row` or `columns` focus) must be in the documents table. A
+  // learner can remove one (the field list's "Remove field from table"): a gremlin removed url.path, and the
+  // next two cards spoke of the url.path column with nothing on screen to ring. Discover keeps the table's
+  // columns in `_a.columns` (verified 9.5.2: removing a field drops it there). Without that list (a page
+  // that never named its columns) or in ES|QL, nothing is missing.
+  missingColumns(command) {
+    const focus = command.evidence_focus || command.walkthrough?.evidence_focus;
+    const fields = focus?.kind === 'table_row' ? [focus.field] : focus?.kind === 'columns' ? focus.fields || [] : [];
+    if (!fields.length) return [];
+    const app = discoverApp();
+    if (!app || app.dataSource?.type === 'esql' || !Array.isArray(app.columns) || !app.columns.length) return [];
+    return fields.filter(field => field && !app.columns.includes(field));
+  },
+
+  // A card whose evidence is in the results (the documents table and its columns, Field statistics, an
+  // ES|QL row) needs them on screen. A learner can hide them (Panels visibility): a gremlin did during a
+  // demonstration's first step, and two later cards spoke of the message column with nothing to ring.
+  // The hit count and the chart stay on screen when the results are hidden (verified 9.5.2).
+  resultsNeeded(command, host) {
+    const focus = command.evidence_focus || command.walkthrough?.evidence_focus || host?.defaultEvidenceFocus?.(command);
+    if (['columns', 'table_row', 'field_cardinality', 'esql_row'].includes(focus?.kind)) return true;
+    return focus?.kind === 'registered' && (focus.names || []).some(name => ['kibana.esql_results', 'kibana.esql_first_result', 'kibana.first_result'].includes(name));
+  },
+
+  resultDiffers(command, host) {
+    return (Boolean(hiddenResults()) && this.resultsNeeded(command, host)) || this.missingColumns(command).length > 0;
+  },
+
+  // Put a missing column back where the run opened it, after the nearest column before it that is still
+  // in the table (at the end for a column the run didn't open with).
+  async restoreResult(command, host, coach, signal) {
+    const hidden = this.resultsNeeded(command, host) ? hiddenResults() : null;
+    if (hidden) {
+      coach?.showTarget?.(null, 'Showing the results table again, so the evidence is visible…');
+      // restoreResultView marks the whole repair as the coach's own, so the observer ignores this click.
+      hidden.click();
+      await waitForSelector(["[data-test-subj='dataVisualizerTableContainer']", "[data-test-subj='docTableExpandToggleColumn']",
+        "[data-test-subj='data-cascade']", "[data-test-subj='discoverDocTable']"], 8000, signal)
+        .catch(error => { if (error.name === 'AbortError') throw error; });
+      await host.wait(300, signal);
+    }
+    const missing = this.missingColumns(command);
+    const current = host.readDiscoverUrlState();
+    if (!missing.length || !current) return;
+    coach?.showTarget?.(null, `Putting the ${missing.join(' and ')} column back, so the evidence is visible…`);
+    const opening = (await this.openingDataView())?.columns || [];
+    const columns = [...current.app.columns];
+    for (const field of missing) {
+      const at = opening.indexOf(field);
+      const before = at > 0 ? opening.slice(0, at).reverse().find(name => columns.includes(name)) : null;
+      columns.splice(before ? columns.indexOf(before) + 1 : at === 0 ? 0 : columns.length, 0, field);
+    }
+    host.writeDiscoverUrlState(current, {...current.app, columns}, current.global);
+    const shown = () => missing.every(field => document.querySelector(`[data-test-subj='dataGridHeaderCell-${cssEscape(field)}']`));
+    const deadline = Date.now() + 5000;
+    while (!shown() && Date.now() < deadline) await host.wait(100, signal);
+    await host.wait(300, signal);
+  },
+
+  // A learner can press "Query in ES|QL" during a step that works in the data view. A gremlin did, in
+  // the first step of two Discover packs: Top values and the KQL bar aren't there in ES|QL mode, so every
+  // later step failed at each Try again. Take Discover back to the run's opening data view, columns
+  // included. Verified 9.5.2: an `_a` that names the data view switches Discover back in place, with no
+  // dialog. Pushing the run's own page leaves ES|QL as it is, and "Switch to Classic" asks to discard the
+  // query, then opens an ad hoc data view without the run's columns.
+  async leaveEsql(host, signal) {
+    const app = await this.openingDataView();
+    const current = host.readDiscoverUrlState();
+    if (!app || !current) throw new Error('Discover could not go back to the data view. Select “Switch to Classic” at the top of Discover, then try this step again.');
+    host.writeDiscoverUrlState(current, app, current.global);
+    const back = () => !document.querySelector("[data-test-subj='ESQLEditor']") && Boolean(document.querySelector("[data-test-subj='queryInput']"));
+    const deadline = Date.now() + 10000;
+    while (!back() && Date.now() < deadline) await host.wait(100, signal);
+    if (!back()) throw new Error('Discover did not go back to the data view. Select “Switch to Classic” at the top of Discover, then try this step again.');
+  },
+
+  // And the other way: a learner can press "Switch to Classic" (then "Discard and switch") during an ES|QL
+  // step. A gremlin did while a switch step's result card was up, and the next step waited for the ES|QL
+  // editor at every Try again. Run the query the earlier steps left in the editor again. Verified 9.5.2:
+  // an `_a` with `dataSource:(type:esql)` and the query switches Discover to ES|QL in place, with no
+  // dialog, from the run's saved search and from the ad hoc data view "Switch to Classic" opens. The data
+  // view's filters, columns and sort are left behind, as Kibana's own switch leaves them: a sort the
+  // learner chose in the data view would reorder the ES|QL rows a later step reads.
+  async returnToEsql(host, query, signal) {
+    const current = host.readDiscoverUrlState();
+    if (!query || !current) throw new Error('Discover could not go back to ES|QL. Select “Query in ES|QL” at the top of Discover, then try this step again.');
+    const {sort: _sort, ...app} = current.app || {};
+    host.writeDiscoverUrlState(current, {...app, columns: [], dataSource: {type: 'esql'}, filters: [], query: {esql: query}}, current.global);
+    const back = () => Boolean(document.querySelector("[data-test-subj='ESQLEditor']")) && !document.querySelector("[data-test-subj='queryInput']");
+    const deadline = Date.now() + 10000;
+    while (!back() && Date.now() < deadline) await host.wait(100, signal);
+    if (!back()) throw new Error('Discover did not go back to ES|QL. Select “Query in ES|QL” at the top of Discover, then try this step again.');
   },
 
   async perform(command, host, coach, {timingScale = 1, signal} = {}) {

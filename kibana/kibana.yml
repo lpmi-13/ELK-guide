@@ -53,6 +53,12 @@ xpack.ux.enabled: false
 xpack.observabilityLogsExplorer.enabled: false
 xpack.streamsApp.enabled: false
 
+# Background searches (a technical preview in Discover's and Dashboards' More menu). With security off,
+# its list of searches fails ("validationFilterKuery", a 500 from `internal/session/_find`, verified
+# 9.5.2), and Kibana shows "Failed to refresh the page!". A gremlin opened it. Kibana marks this setting
+# deprecated since 9.1 (one warning at start), but it still decides whether the button shows.
+data.search.sessions.enabled: false
+
 # Stack Management and developer apps.
 xpack.reindex_service.enabled: false
 xpack.watcher.enabled: false

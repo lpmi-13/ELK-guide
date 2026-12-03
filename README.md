@@ -6,10 +6,10 @@ The interactive experience runs directly in the learner's Kibana tab. A local sa
 
 ## The MVP
 
-The MVP is thirteen scenarios, each offered in Demonstration and Guided modes (decided 2026-12-01). Practising alone, without a coach, moves to Kibana Quest, a separate playground with timed incidents (see `../plan-docs/KIBANA_QUEST.md`).
+The MVP is fourteen scenarios, each offered in Demonstration and Guided modes (decided 2026-12-01, with the fourteenth added on 2026-12-02). Practising alone, without a coach, moves to Kibana Quest, a separate playground with timed incidents (see `../plan-docs/KIBANA_QUEST.md`).
 
 - **Seven Discover log hunts:** "Find the incident window", "Server errors after a release", "An increase in rejected sign-ins", "Failures after a change", "A rare error in a busy service", "Fewer requests than normal on a dashboard" and "Find the log pattern that matters".
-- **Six scenarios that each show another part of Kibana,** the parts Kibana Quest relies on. They are existing packs, added one at a time as each meets the plan's exposure checklist:
+- **Seven scenarios that each show another part of Kibana,** the parts Kibana Quest relies on. They are existing packs, added one at a time as each meets the plan's exposure checklist:
 
 | Scenario | Pack | Kibana UI it shows | In the launcher |
 | --- | --- | --- | --- |
@@ -17,6 +17,7 @@ The MVP is thirteen scenarios, each offered in Demonstration and Guided modes (d
 | Drill down from a dashboard spike | `dashboard-drilldown-to-evidence` | A dashboard, filtering every panel from one value, and Explore in Discover | Yes |
 | Inspect two panels that disagree | `dashboard-panel-inspection` | A panel's Inspect flyout and its request | Yes |
 | Rank failing routes with ES\|QL | `esql-top-failing-routes` | The ES\|QL query language, its editor and results table | Yes |
+| Compare before and after a release | `esql-before-after-deploy` | ES\|QL time buckets (`BUCKET`) and the chart Discover draws from an ES\|QL result | Yes |
 | Find a slow dependency in a trace | `slow-dependency-trace` | APM services, transactions, the trace waterfall and span details | Yes |
 | Correlate a trace with its logs | `trace-log-correlation` | A trace's correlated logs (its Logs tab) | Yes |
 

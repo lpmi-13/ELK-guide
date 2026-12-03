@@ -302,9 +302,17 @@ async function launcherAvailable(tab) {
   return Boolean(page && !page.isClosed() && await page.locator('#start').isVisible().catch(() => false));
 }
 
+// The step on screen, and the step whose result card is up, saw a page the learner went to, not one the
+// coach went to: a gremlin clicked the Elastic logo while a result card was up, went back, and the step was
+// judged a pivot whose result wasn't explained on its destination (Home).
+function learnerLeft(tab) {
+  for (const command of new Set([tab.current, tab.resultOwner])) if (command) command.learnerLeft = true;
+}
+
 async function recoverNavigation(tab, entry, deadline) {
   const from = entry.before.url;
   const to = tab.page.url();
+  learnerLeft(tab);
   // A demonstration step the coach was acting on when the page went is reported again as "needs another
   // attempt" (Try again): the coach's designed answer to the learner leaving, not a fault of its own.
   // A demonstration moves on by itself, so it may have started acting since the action's snapshot.
@@ -377,6 +385,8 @@ async function explore(tab, spec, deadline, actions) {
     const entry = {index, action, before: await snapshot(before, tab, action.point)};
     actions.push(entry);
     await tab.record.event({kind: 'gremlin_action', ...entry});
+    tab.learnerActedAt = Date.now();
+    tab.gremlinActions.push({at: tab.learnerActedAt, kind: action.kind, subject: action.target?.subject || ''});
     try {
       await perform(tab, action);
       entry.outcome = 'performed';
@@ -387,6 +397,8 @@ async function explore(tab, spec, deadline, actions) {
     await sleep(action.waitMs);
     const after = await tab.poll();
     entry.after = await snapshot(after, tab, action.point);
+    // The gremlin itself took the page to another app (the Elastic logo, a link): the step didn't pivot.
+    if (appOf(entry.before.url) !== appOf(after.page.url)) learnerLeft(tab);
     await tab.record.event({kind: 'gremlin_result', index, outcome: entry.outcome, error: entry.error, after: entry.after});
     if (after.page.unableToLoad) throw new Error('Kibana showed Unable to load page');
     if (after.status?.error && /session ended|could not|failed/i.test(after.status.text)) throw new Error(`coach error: ${after.status.text}`);

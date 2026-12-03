@@ -184,7 +184,9 @@ export const READ_COACH = () => {
   const buttons = {};
   for (const id of ['pause', 'advance', 'incident-info', 'hint', 'demonstrate', 'review-feedback', 'stop']) {
     const button = query(`#${id}`);
-    buttons[id] = button && !button.hidden ? {text: button.textContent.trim(), disabled: button.disabled} : null;
+    // Only a button on screen: between two demonstration steps the coach hid its whole panel for 11 s,
+    // and a click on the Advance still in its markup waited out its timeout.
+    buttons[id] = button && !button.hidden && button.getClientRects().length && shown(button) ? {text: button.textContent.trim(), disabled: button.disabled} : null;
   }
   const status = query('#status');
   const briefing = query('dialog.incident-briefing');

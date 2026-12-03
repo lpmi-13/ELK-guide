@@ -560,6 +560,49 @@ class RandomizationTests(unittest.TestCase):
                         self.assertEqual(first, created - timedelta(minutes=timing["first"]))
                         self.assertEqual(timing["first"], timing["noticed"] + 1)
 
+    def test_the_release_comparison_charts_one_release_failing_from_its_rollout(self):
+        """The release comparison charts each release's failure rate per minute (G-8). Its claims hold in
+        every run: the new release's first request is at the rollout the briefing gives, before the report
+        and in an earlier minute, and every request it serves fails. The old release serves in every minute
+        of the hour, the rollout's included, and fails none. Both keep serving for ten minutes after the run
+        was created, so a run prepared ahead, or a slow learner, still sees bars up to now."""
+        from collections import defaultdict
+        from datetime import datetime, timedelta
+        pack = "esql-before-after-deploy"
+        briefings = json.loads((ROOT / "learning/incident-briefings.json").read_text())["scenarios"]
+        timings = self.template(pack)["parameters"]["timing"]["choose"]
+        self.assertEqual(sorted(briefings[pack]["observed_minutes_ago"]), sorted(timing["noticed"] for timing in timings))
+        minute = lambda moment: moment.replace(second=0, microsecond=0)
+        for seed in range(24):
+            manifest = self.materialize(pack, seed)
+            parameters = manifest["parameters"]
+            created, timing = datetime.fromisoformat(manifest["created_at"]), parameters["timing"]
+            rollout = created - timedelta(minutes=timing["rollout"])
+            noticed = created - timedelta(minutes=timing["noticed"])
+            served = defaultdict(lambda: [0, 0])
+            for document in self.controller.generate_seeded_events(manifest):
+                if document["service"]["name"] != parameters["incident"]["service"]:
+                    continue
+                version, failed = document["service"]["version"], document["event"]["outcome"] == "failure"
+                at = datetime.fromisoformat(document["@timestamp"])
+                served[(minute(at), version)][0] += 1
+                served[(minute(at), version)][1] += failed
+                with self.subTest(seed=seed, version=version, at=at.isoformat()):
+                    self.assertIn(version, {parameters["release"]["new"], parameters["release"]["current"]})
+                    self.assertEqual(failed, version == parameters["release"]["new"])
+                    if version == parameters["release"]["new"]:
+                        self.assertGreaterEqual(at, rollout)
+            new = sorted(moment for moment, version in served if version == parameters["release"]["new"])
+            with self.subTest(seed=seed):
+                self.assertEqual(new[0], minute(rollout))
+                self.assertLess(minute(rollout), minute(noticed))
+                for step in range(int((created + timedelta(minutes=10) - minute(rollout)).total_seconds() // 60)):
+                    moment = minute(rollout) + timedelta(minutes=step)
+                    self.assertGreater(served[(moment, parameters["release"]["new"])][0], 0, moment)
+                for step in range(55):
+                    moment = minute(created) - timedelta(minutes=step)
+                    self.assertGreater(served[(moment, parameters["release"]["current"])][0], 0, moment)
+
     def test_every_log_hunt_filter_comes_from_a_value_a_survey_revealed(self):
         """No demonstrated filter may name a value the learner hasn't been shown on screen.
 

@@ -120,10 +120,12 @@ test('show_field_statistics switches to Field statistics and waits for its table
 
 test('a hidden Discover table is shown before a document step looks for its first row', async () => {
   const show = {getClientRects: visible};
+  const row = {getClientRects: visible};
   let hidden = true;
   const discover = loadDiscover({
     querySelectorAll: () => [],
-    querySelector: selector => selector.includes('dscShowTableButton') && hidden ? show : null,
+    querySelector: selector => (selector.includes('dscShowTableButton') ? (hidden ? show : null)
+      : selector.includes('docTableExpandToggleColumn') && !hidden ? row : null),
   });
   const host = makeHost({
     pointAt: async (target, _coach, _scale, _signal, activity, options) => {
@@ -158,6 +160,50 @@ test('Show me reopens Available fields before previewing a field hidden by its a
   const result = await discover.perform({type: 'open_field_statistics', value: {field: 'url.path'}}, host, {}, {});
   assert.deepEqual(host.pointed.map(move => move.target), [header, preview]);
   assert.equal(host.pointed[0].options.activate, true);
+  assert.equal(result.type, 'field_statistics_opened');
+});
+
+// A gremlin hid the field list (Panels visibility), and a learner can keep only some field types: Show me
+// failed at every attempt on a step that previews a field. It brings the list back, then clears the type
+// filter (its badge counts the types chosen), before it looks for the field.
+test('Show me brings back a hidden field list and clears a field type filter before previewing a field', async () => {
+  const showList = {getClientRects: visible};
+  const clearAll = {getClientRects: visible};
+  const badge = {textContent: '2'};
+  let listShown = false;
+  let filtered = true;
+  let expanded = 'false';
+  const types = {
+    getClientRects: visible,
+    getAttribute: name => (name === 'aria-expanded' ? expanded : null),
+    querySelector: selector => (selector === '.euiNotificationBadge' ? badge : null),
+    click: () => { expanded = 'false'; },
+  };
+  const search = {getClientRects: visible, value: ''};
+  const preview = {getClientRects: visible, closest: () => null};
+  const discover = loadDiscover({
+    querySelectorAll: selector => selector.includes('url.path') && listShown && !filtered ? [preview] : [],
+    querySelector: selector => {
+      if (selector.includes('dscShowSidebarButton')) return listShown ? null : showList;
+      if (selector.includes('fieldListFiltersFieldSearch')) return listShown ? search : null;
+      if (selector.includes('fieldListFiltersFieldTypeFilterToggle')) return listShown ? types : null;
+      if (selector.includes('fieldListFiltersFieldTypeFilterClearAll')) return expanded === 'true' ? clearAll : null;
+      if (selector.includes('field-url.path-showDetails')) return listShown && !filtered ? preview : null;
+      return null;
+    },
+  });
+  const host = makeHost({
+    pointAt: async (target, _coach, _scale, _signal, activity, options) => {
+      host.pointed.push({target, activity, options});
+      if (target === showList) listShown = true;
+      if (target === types) expanded = 'true';
+      if (target === clearAll) { filtered = false; badge.textContent = '0'; }
+    },
+  });
+  const result = await discover.perform({type: 'open_field_statistics', value: {field: 'url.path'}}, host, {}, {});
+  assert.deepEqual(host.pointed.map(move => move.target), [showList, types, clearAll, preview]);
+  assert.ok(host.pointed.slice(0, 3).every(move => move.options.activate));
+  assert.equal(expanded, 'false');
   assert.equal(result.type, 'field_statistics_opened');
 });
 
@@ -223,4 +269,122 @@ test('a step with nothing over the results acts straight away, and a KQL step le
   await discover.perform({type: 'enter_kql', target: 'kibana.query_bar', value: 'service.name: orders'}, host, {}, {});
   assert.deepEqual(host.pointed, []);
   assert.deepEqual(entered, ['service.name: orders']);
+});
+
+// A gremlin hid the field list during a demonstration's first step. The next step's card waited 8 s for
+// its field, then 3 s for the list, and the coach showed nothing for 11 s. The card now keeps clear of the
+// control the step starts with instead: the hidden list's Show button, a field search, a type filter.
+test('a field step\'s card anchors on what hides its field, and on the field when it shows', async () => {
+  const showList = {getClientRects: visible};
+  const search = {getClientRects: visible, value: ''};
+  const badge = {textContent: '0'};
+  const types = {getClientRects: visible, querySelector: () => badge};
+  const field = {getClientRects: visible, closest: () => null};
+  const page = {listHidden: true, fieldShown: false};
+  const discover = loadDiscover({
+    querySelectorAll: selector => (selector.includes('service.name') && page.fieldShown ? [field] : []),
+    querySelector: selector => {
+      if (selector.includes('dscShowSidebarButton')) return page.listHidden ? showList : null;
+      if (selector.includes('fieldListFiltersFieldSearch')) return page.listHidden ? null : search;
+      if (selector.includes('fieldListFiltersFieldTypeFilterToggle')) return page.listHidden ? null : types;
+      if (selector.includes('field-service.name-showDetails')) return page.fieldShown ? field : null;
+      return null;
+    },
+  });
+  const command = {type: 'filter_top_value', value: {field: 'service.name', value: 'orders'}};
+  assert.equal(await discover.anchor(command, makeHost()), showList);
+  page.listHidden = false;
+  search.value = 'serv';
+  assert.equal(await discover.anchor(command, makeHost()), search);
+  search.value = '';
+  badge.textContent = '1';
+  assert.equal(await discover.anchor(command, makeHost()), types);
+  badge.textContent = '0';
+  page.fieldShown = true;
+  assert.equal(await discover.anchor(command, makeHost()), field);
+});
+
+// A gremlin hid the results (Panels visibility). Discover then draws neither the Documents nor the Field
+// statistics tab, and the step waited for its tab at every Try again. It shows the results first, and a
+// results step's card keeps clear of that button instead of waiting for a tab that isn't drawn.
+test('show_field_statistics shows hidden results first, and its card anchors on that button', async () => {
+  const showResults = {getClientRects: visible};
+  const tab = {getClientRects: visible};
+  const loaded = {getClientRects: visible};
+  const page = {hidden: true, switched: false};
+  const discover = loadDiscover({
+    querySelectorAll: () => [],
+    querySelector: selector => {
+      if (selector.includes('dscShowTableButton')) return page.hidden ? showResults : null;
+      if (selector.includes('dscViewModeFieldStatsButton')) return page.hidden ? null : tab;
+      if (selector.includes('dataVisualizerTable-loaded') || selector.includes('dataVisualizerTableContainer')) return page.switched ? loaded : null;
+      return null;
+    },
+  });
+  assert.equal(await discover.anchor({type: 'show_field_statistics', value: {}}, makeHost()), showResults);
+  assert.equal(await discover.anchor({type: 'sort_column', value: {field: '@timestamp'}}, makeHost()), showResults);
+  const host = makeHost({pointAt: async (target, _coach, _scale, _signal, activity) => {
+    host.pointed.push({target, activity});
+    if (target === showResults) page.hidden = false;
+    if (target === tab) page.switched = true;
+  }});
+  const result = await discover.perform({type: 'show_field_statistics', value: {}}, host, {}, {});
+  assert.deepEqual(host.pointed.map(move => move.target), [showResults, tab]);
+  assert.match(host.pointed[0].activity, /Show the results table/);
+  assert.equal(result.type, 'field_statistics_opened');
+});
+
+// The same learner hid the results while Field statistics was showing. Until they are shown again neither
+// tab is drawn, so the view can't be read: they come back on Field statistics and need switching back.
+test('results hidden on Field statistics are shown, then switched back to Documents', async () => {
+  const showResults = {getClientRects: visible};
+  const documentsTab = {getClientRects: visible};
+  const statistics = {getClientRects: visible};
+  const page = {hidden: true, view: 'statistics'};
+  const discover = loadDiscover({
+    querySelectorAll: () => [],
+    querySelector: selector => {
+      if (selector.includes('dscShowTableButton')) return page.hidden ? showResults : null;
+      if (page.hidden) return null;
+      if (selector.includes('dataVisualizerTableContainer')) return page.view === 'statistics' ? statistics : null;
+      if (selector.includes('dscViewModeDocumentButton')) return documentsTab;
+      return null;
+    },
+  });
+  const host = makeHost({
+    pointAt: async (target, _coach, _scale, _signal, activity) => {
+      host.pointed.push({target, activity});
+      if (target === showResults) page.hidden = false;
+      if (target === documentsTab) page.view = 'documents';
+    },
+    waitFor: async name => { assert.equal(name, 'kibana.first_result'); assert.equal(page.view, 'documents'); },
+  });
+  await discover.showDocuments(host, {}, 1);
+  assert.deepEqual(host.pointed.map(move => move.target), [showResults, documentsTab]);
+  assert.match(host.pointed[1].activity, /Switch back to Documents/);
+});
+
+// A gremlin hid the results during a demonstration's first step. Two later KQL cards spoke of the message
+// column with nothing on screen to ring. A card whose evidence is in the results shows them again first.
+test('a result card that reads the results shows them when a learner hid them, and one that does not leaves them', async () => {
+  const showResults = {clicked: 0, getClientRects: visible, click() { this.clicked += 1; page.hidden = false; }};
+  const row = {getClientRects: visible};
+  const page = {hidden: true};
+  const discover = loadDiscover({
+    querySelector: selector => (selector.includes('dscShowTableButton') ? (page.hidden ? showResults : null)
+      : selector.includes('docTableExpandToggleColumn') && !page.hidden ? row : null),
+  });
+  const columns = {type: 'enter_kql', evidence_focus: {kind: 'columns', fields: ['message']}};
+  const topValues = {type: 'open_field_statistics', evidence_focus: {kind: 'top_values', field: 'message'}};
+  const sortDefault = {type: 'sort_column', value: {field: '@timestamp'}};
+  const host = makeHost({defaultEvidenceFocus: command => (command.type === 'sort_column' ? {kind: 'columns', fields: ['@timestamp']} : null),
+    readDiscoverUrlState: () => null});
+  assert.equal(discover.resultDiffers(columns, host), true);
+  assert.equal(discover.resultDiffers(sortDefault, host), true, 'a default focus counts too');
+  assert.equal(discover.resultDiffers(topValues, host), false);
+  const captions = [];
+  await discover.restoreResult(columns, host, {showTarget: (_target, text) => captions.push(text)}, null);
+  assert.equal(showResults.clicked, 1);
+  assert.match(captions[0], /results table again/);
+  assert.equal(discover.resultDiffers(columns, host), false);
 });

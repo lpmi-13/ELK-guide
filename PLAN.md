@@ -1,9 +1,10 @@
 # Adaptive Kibana Incident-Learning System Plan
 
-> **MVP redefined — 2026-12-01.** The MVP is now **thirteen scenarios in two modes, Demonstration and Guided**. Solo mode is removed: practising alone moves to **Kibana Quest**, a separate iximiuz playground with timed incidents ([plan](../plan-docs/KIBANA_QUEST.md)).
+> **MVP redefined — 2026-12-01.** The MVP is now **fourteen scenarios in two modes, Demonstration and Guided** (thirteen at first, and `esql-before-after-deploy` joined on 2026-12-02). Solo mode is removed: practising alone moves to **Kibana Quest**, a separate iximiuz playground with timed incidents ([plan](../plan-docs/KIBANA_QUEST.md)).
 >
 > - **The seven Discover log hunts** built since the scope reset below: `discover-time-window`, `http-error-regression`, `auth-rejection-surge`, `deployment-version-regression`, `rare-error-signature`, `schema-drift-data-quality` and `log-pattern-noise-reduction`. They stay as they are.
 > - **Six scenarios that each show a part of Kibana the log hunts don't.** These are the surfaces Kibana Quest relies on: `active-alert-triage` (the Alerts page), `dashboard-drilldown-to-evidence` (a dashboard and its drill-down into Discover), `dashboard-panel-inspection` (a panel's Inspect flyout), `esql-top-failing-routes` (ES|QL), `slow-dependency-trace` (the APM trace waterfall) and `trace-log-correlation` (a trace's logs).
+> - **A seventh, reworked to show its own UI:** `esql-before-after-deploy` (ES|QL time buckets and the chart Discover draws from them), added on 2026-12-02.
 >
 > The six are existing hidden packs. Each joins the launcher once it meets the exposure checklist in the Kibana Quest plan: the alert, dashboard and ES|QL packs first, then the two APM packs. A scenario is included only when its demonstration and guided modes show Kibana UI that no other included scenario shows. In the catalog, `"track": "mvp"` marks the scenarios the launcher lists, so a pack gets it when it joins. The other hidden packs stay in the tree, unchanged, as the long-term goal. The scope reset below is kept as the history of how the log hunts came about.
 
@@ -25,7 +26,7 @@ The tutorial is driven by the **state of the incident and Kibana** — never a f
 
 ## MVP — one scenario, three modes, randomized specifics
 
-> **2026-12-01:** this section describes the Discover log hunts, which are now the first part of a thirteen-scenario MVP in two modes (see the note at the top). The Solo mode below was removed. Its successor is Kibana Quest.
+> **2026-12-01:** this section describes the Discover log hunts, which are now the first part of a fourteen-scenario MVP in two modes (see the note at the top). The Solo mode below was removed. Its successor is Kibana Quest.
 
 ### The one scenario: *find the logs behind an application error*
 

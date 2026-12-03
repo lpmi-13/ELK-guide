@@ -161,13 +161,14 @@
       "environment": "Production · canary rollout",
       "observed_minutes_ago": [9, 13, 19],
       "channels": ["release", "monitoring", "pager"],
-      "headline": "Service health changed after a release",
-      "summary": "Latency and errors seem higher since a recent release. Normal changes in traffic make the trend on the chart hard to judge.",
-      "impact": "The rollout is paused halfway. Release Engineering needs before-and-after numbers to decide whether to roll back or continue.",
+      "timed_facts": [{"at": "rollout", "text": "A new release began rolling out to ${param.incident.service} at {time} ({ago})."}],
+      "headline": "Errors went up while a release rolled out",
+      "summary": "More of the ${param.incident.service} service's requests have been failing since a new release began rolling out to it. Traffic changes through the hour, so a count of failures on its own is hard to judge.",
+      "impact": "The rollout is paused halfway, so the old and the new release are both serving requests. Release Engineering needs each release's failure rate before deciding whether to roll back.",
       "signals": [
-        {"label": "Guardrail", "value": "Latency and error checks are outside their normal limits"},
+        {"label": "Guardrail", "value": "The error check for ${param.incident.service} is outside its normal limit"},
         {"label": "Decision", "value": "No rollback until the numbers are in"},
-        {"label": "Triage request", "value": "Compare the periods before and after the deployment"}
+        {"label": "Triage request", "value": "Compare each release's failure rate, minute by minute"}
       ]
     },
     "esql-cross-service-summary": {
