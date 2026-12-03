@@ -6,10 +6,12 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import os
 import random
 import re
 import secrets
+import statistics
 import threading
 import time
 import uuid
@@ -513,12 +515,16 @@ def _substitute(value, manifest):
     return value
 
 
+# APM opens on the last 15 minutes, where a run's requests are (learning-service/server.py, APM_WINDOW).
+APM_WINDOW = "now-15m"
+
+
 def starting_url(manifest):
     path = manifest["scenario"]["starting_view"].get("path") or f"/app/{manifest['scenario']['starting_view']['app']}"
     path = _substitute(path, manifest)
     if manifest["scenario"]["starting_view"].get("app") == "apm" and "environment=" not in path:
         separator = "&" if "?" in path else "?"
-        path = f"{path}{separator}environment={quote(manifest['run_id'], safe='')}&rangeFrom=now-1h&rangeTo=now"
+        path = f"{path}{separator}environment={quote(manifest['run_id'], safe='')}&rangeFrom={APM_WINDOW}&rangeTo=now"
     return f"{PUBLIC_KIBANA_URL}/s/{manifest['space_id']}{path}"
 
 
@@ -709,13 +715,77 @@ _TEMPLATE_TRANSACTION_NAME = "GET /checkout"
 # Coherent (service, method, route) triples for benign background traffic, so
 # transaction.name reads like a real endpoint instead of one flat constant on
 # every row. None of these carry an error status, so background noise never
-# introduces a second failing endpoint alongside a scenario's signal.
+# introduces a second failing endpoint alongside a scenario's signal unless the
+# pack asks for everyday failures (_everyday_failures).
 _NOISE_ENDPOINTS = (
     {"service": "checkout", "method": "GET", "path": "/checkout"},
     {"service": "catalog", "method": "GET", "path": "/api/catalog/search"},
     {"service": "auth", "method": "POST", "path": "/api/auth/token"},
     {"service": "orders", "method": "GET", "path": "/api/orders"},
 )
+
+
+# The failures a production system has on an ordinary day, for a pack's `everyday_failures` that names
+# no `kinds` of its own: server errors, which count as failures (event.outcome) and as 5xx events.
+_EVERYDAY_FAILURE_KINDS = (
+    {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 503}}, "error": {"type": "UpstreamTimeout"}, "message": "upstream request timed out"},
+    {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 500}}, "error": {"type": "ConnectionReset"}, "message": "connection reset by peer"},
+)
+
+
+def _everyday_failures(manifest):
+    """A pack's everyday failures, as ``(seconds before the run was created, document)`` pairs.
+
+    A chart that splits the failures (by service, by status code) has nothing to choose between when
+    only the incident fails: it shows one bar. ``everyday_failures`` ({interval_seconds, kinds, unlike})
+    adds the failures any production system has on an ordinary day, one about every ``interval_seconds``
+    (jittered, so never more than a little over that apart), through the run's hour and the background
+    hours on either side of it, so every window holds some at the same everyday rate. Each is a
+    background request (an endpoint of _NOISE_ENDPOINTS, less the pack's excluded services) with one of
+    ``kinds`` merged over it, taken in turn. None takes the incident's own value of a field in ``unlike``
+    (its service, its status code), so the incident's value stands among others and the records behind
+    it stay the incident's own. generate_seeded_events seeds the run's hour of them with the incident,
+    and _background_requests the rest.
+    """
+    profile = manifest["scenario"].get("provisioning", {}).get("seeded_events", {})
+    spec = profile.get("everyday_failures")
+    if not spec:
+        return []
+    application = manifest["scenario"].get("starting_view", {}).get("app")
+    signal = _substitute(profile.get("signal", {}), manifest)
+    unlike = {field: _lookup_nested(signal, field) for field in spec.get("unlike", [])}
+    excluded_services = set(_substitute(profile.get("noise_exclude_services", []), manifest))
+    endpoints = [endpoint for endpoint in _NOISE_ENDPOINTS if endpoint["service"] not in excluded_services] or list(_NOISE_ENDPOINTS)
+    kinds = _substitute(spec.get("kinds"), manifest) or list(_EVERYDAY_FAILURE_KINDS)
+    interval = float(spec.get("interval_seconds", 75))
+    generator = random.Random(f"{manifest['seed']}:everyday-failures")
+    anchor = _seed_anchor(manifest)
+    reach = max(BACKGROUND_SECONDS, 0)
+    failures = []
+    for sequence in range(int((3600 + 2 * reach) / interval)):
+        offset = 3600 + reach - interval * (sequence + 0.5) + generator.uniform(-interval / 3, interval / 3)
+        kind = kinds[sequence % len(kinds)]
+        candidates = []
+        for endpoint in endpoints:
+            event = _deep_merge({"service": {"name": endpoint["service"]}, "http": {"request": {"method": endpoint["method"]}}, "url": {"path": endpoint["path"]}}, kind)
+            if all(_lookup_nested(event, field) != value for field, value in unlike.items()):
+                candidates.append(event)
+        if not candidates:
+            continue
+        timestamp = anchor - timedelta(seconds=offset)
+        trace_id = hashlib.md5(f"{manifest['run_id']}:everyday-failure:{sequence}".encode()).hexdigest()
+        event = _deep_merge(_event_template(manifest, timestamp, trace_id, sequence), generator.choice(candidates))
+        prepared = _prepare_application_event(event, application)
+        _apply_realism(prepared, generator)
+        failures.append((offset, prepared))
+        if application == "apm":
+            failures.extend((offset, document) for document in _derived_apm_documents(prepared))
+    return failures
+
+
+def _in_seeded_hour(offset):
+    """Whether a moment (seconds before the run was created) is in the hour seeded with the incident."""
+    return 90 <= offset <= 3600
 
 
 def _apply_realism(prepared, generator):
@@ -942,21 +1012,73 @@ def _healthy_baseline(document, generator):
         pod.setdefault("memory", _pod_usage(system["memory"]["actual"]["used"]["pct"]))
 
 
-def _companions_per_signal(manifest, application, generator, companion_index, companion, template, signal_documents, callers):
+# How far an APM request's pace (_request_paces) spreads below and above the pack's authored durations:
+# the spread of the natural log of the pace on either side of 1, as a normal distribution's. Real
+# latency has a short rise and a long tail, so the tail is the wider side. With at most 2.4 of these
+# below, no request runs faster than about 82% of what the pack wrote (a pack's "slower than" claim
+# holds), and the slowest run about three times as long.
+_PACE_SPREAD_BELOW = 0.08
+_PACE_SPREAD_ABOVE = 0.45
+_PACE_FLOOR = 0.82
+
+
+def _request_paces(manifest, count):
+    """One pace for each of a run's ``count`` APM requests: how much longer (or shorter) than authored
+    its durations run.
+
+    A pack writes one duration for its slow request ("3,100 ms, of which the call takes 2,800"). If every
+    request kept it exactly, APM's Latency distribution, which buckets a group's requests from the
+    fastest to twice the slowest, would draw them all in its first bucket and leave the rest of the chart
+    empty. Each request instead runs at its own pace, spread like real latency: most of them close to
+    what the pack wrote and a long tail of slower ones. The paces are evenly spread quantiles, handed out
+    in a shuffled order, so every run has the same shape, never a lucky cluster. The draw has its own
+    generator, so every other value a run draws stays as it was.
+    """
+    generator = random.Random(f"{manifest['seed']}:pace")
+    normal = statistics.NormalDist()
+    paces = []
+    for position in range(count):
+        spread = normal.inv_cdf((position + 0.5) / count)
+        paces.append(max(_PACE_FLOOR, math.exp(spread * (_PACE_SPREAD_BELOW if spread < 0 else _PACE_SPREAD_ABOVE))))
+    generator.shuffle(paces)
+    return paces
+
+
+# The durations a request's pace stretches, where the pack wrote them (a template default is replaced by
+# _apply_realism instead): the request's own and its calls'.
+_PACED_DURATIONS = ("event.duration", "transaction.duration.us", "span.duration.us")
+
+
+def _paced(event, template, pace):
+    """Stretch the durations ``template`` authors in ``event`` by ``pace``. A request and every call in it
+    share one pace, so its waterfall keeps its shape and each call its share of the request."""
+    if pace == 1:
+        return event
+    for path in _PACED_DURATIONS:
+        authored = _lookup_nested(template, path)
+        value = _lookup_nested(event, path)
+        if isinstance(authored, (int, float)) and not isinstance(authored, bool) and isinstance(value, (int, float)) and not isinstance(value, bool):
+            _set_path(event, path, int(round(value * pace)))
+    return event
+
+
+def _companions_per_signal(manifest, application, generator, companion_index, companion, template, signal_documents, callers, paces=None):
     """One copy of a companion inside each signal request's trace, a few milliseconds after it starts.
 
     ``"parent": "previous"`` makes it a call from the companion emitted just before it in the same
     request (otherwise from the signal request itself), so a pack can seed a whole call chain — say
     api-gateway → orders → inventory — into every failing trace, which APM draws as one waterfall.
+    It runs at its request's pace (``paces``, by request), offset and durations alike.
     """
     documents = []
     cycles = _substitute(_cycles(companion, "cycle", "cycles"), manifest)
     for position, signal_document in enumerate(signal_documents):
         caller = callers[id(signal_document)] if companion.get("parent") == "previous" else signal_document
+        pace = (paces or {}).get(id(signal_document), 1)
         # `offset_ms` places a companion within the request, so a pack can lay out calls one after another.
-        started = datetime.fromisoformat(signal_document["@timestamp"]) + timedelta(milliseconds=int(companion.get("offset_ms", 5 * (companion_index + 1))))
+        started = datetime.fromisoformat(signal_document["@timestamp"]) + timedelta(milliseconds=int(companion.get("offset_ms", 5 * (companion_index + 1))) * pace)
         sequence = 2000 + companion_index * 1000 + position
-        event = _cycled(_deep_merge(_event_template(manifest, started, signal_document["trace"]["id"], sequence), template), cycles, position)
+        event = _paced(_cycled(_deep_merge(_event_template(manifest, started, signal_document["trace"]["id"], sequence), template), cycles, position), template, pace)
         if template.get("processor", {}).get("event") != "log":
             event["parent"] = {"id": _span_or_transaction_id(caller)}
         prepared = _prepare_application_event(event, application, template)
@@ -1021,7 +1143,8 @@ def generate_seeded_events(manifest):
         if application == "metrics":
             _healthy_baseline(prepared, generator)
         documents.append(prepared)
-    representative_trace = hashlib.md5(f"{manifest['run_id']}:representative".encode()).hexdigest()
+    documents.extend(document for offset, document in _everyday_failures(manifest) if _in_seeded_hour(offset))
+    representative_trace =hashlib.md5(f"{manifest['run_id']}:representative".encode()).hexdigest()
     # By default the incident runs right up to now. A pack can bound it instead (seconds before now,
     # newest first) so the histogram shows normal traffic both before and after the incident.
     newest, oldest = (int(value) for value in profile.get("signal_window_seconds", (10, 600)))
@@ -1030,6 +1153,9 @@ def generate_seeded_events(manifest):
     # is still taken, so every other value stays as it was.
     starts_at_oldest = bool(profile.get("signal_starts_at_oldest"))
     signal_documents = []
+    # Each APM request runs at its own pace around the pack's durations (_request_paces), its calls too.
+    request_paces = _request_paces(manifest, signal_count) if application == "apm" else [1] * signal_count
+    paces = {}
     for sequence in range(signal_count):
         offset = generator.randint(newest, oldest)
         if starts_at_oldest and sequence == signal_count - 1:
@@ -1039,11 +1165,12 @@ def generate_seeded_events(manifest):
         # sharing a trace.id double its spans and draw "the trace document is incomplete" (verified 9.5.2).
         trace_key = sequence if application == "apm" else sequence // 2
         trace_id = representative_trace if sequence == 0 else hashlib.md5(f"{manifest['run_id']}:signal:{trace_key}".encode()).hexdigest()
-        event = _cycled(_deep_merge(_event_template(manifest, timestamp, trace_id, sequence), signal), signal_cycles, sequence)
+        event = _paced(_cycled(_deep_merge(_event_template(manifest, timestamp, trace_id, sequence), signal), signal_cycles, sequence), signal, request_paces[sequence])
         prepared = _prepare_application_event(event, application, signal)
         _apply_realism(prepared, generator)
         documents.append(prepared)
         signal_documents.append(prepared)
+        paces[id(prepared)] = request_paces[sequence]
         if application == "apm":
             documents.extend(_derived_apm_documents(prepared))
     # Companions with "trace": "each" join every signal request rather than one representative, so any
@@ -1057,7 +1184,7 @@ def generate_seeded_events(manifest):
         template = _substitute(companion.get("event", {}), manifest)
         cycles = _substitute(_cycles(companion, "cycle", "cycles"), manifest)
         if companion.get("trace") == "each":
-            documents.extend(_companions_per_signal(manifest, application, generator, companion_index, companion, template, signal_documents, callers))
+            documents.extend(_companions_per_signal(manifest, application, generator, companion_index, companion, template, signal_documents, callers, paces))
             continue
         # `jitter_seconds` moves each one up to that far either way, so a steady background reads as
         # traffic rather than a metronome (the histogram would otherwise draw identical bars).
@@ -1089,8 +1216,8 @@ def _background_requests(manifest):
     ``BACKGROUND_SECONDS`` further back than that hour and as far forward from the run's creation. The
     later ones are future-dated: Discover's searches end at now, so each appears when its time comes.
     None of them carries the incident's signal or companions, and the hour the coach works in is the
-    pack's own, so the incident and every step's evidence stay as they were. Metrics packs keep their
-    own tail (_metric_tail).
+    pack's own, so the incident and every step's evidence stay as they were. A pack's everyday failures
+    (_everyday_failures) reach just as far. Metrics packs keep their own tail (_metric_tail).
     """
     application = manifest["scenario"].get("starting_view", {}).get("app")
     if application == "metrics" or BACKGROUND_SECONDS <= 0:
@@ -1128,6 +1255,7 @@ def _background_requests(manifest):
         prepared = _prepare_application_event(event, application)
         _apply_realism(prepared, generator)
         requests.append(prepared)
+    requests.extend(document for offset, document in _everyday_failures(manifest) if not _in_seeded_hour(offset))
     return requests
 
 

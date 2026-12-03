@@ -6,6 +6,7 @@ shapes verified live against Kibana 9.5.2, so a pack keeps working when the gene
 
 import importlib.util
 import json
+import math
 import sys
 import threading
 import unittest
@@ -191,11 +192,15 @@ class SurfaceDataTests(unittest.TestCase):
             self.assertTrue(transactions)
             spans = [document for document in documents if document.get("processor", {}).get("event") == "span" and document.get("span", {}).get("name") == incident["operation"]]
             for transaction in transactions:
-                self.assertEqual(transaction["transaction"]["duration"]["us"], retry["transaction_us"])
                 attempts = sorted((span for span in spans if span["trace"]["id"] == transaction["trace"]["id"]), key=lambda span: span["@timestamp"])
                 self.assertEqual(len(attempts), retry["attempts"])
-                # The request lasts longer than all its calls, one after another.
-                self.assertGreater(retry["transaction_us"], retry["attempts"] * 550000)
+                # Each request runs at its own pace (_request_paces), its calls with it: each call starts
+                # after the one before it ends, and the request lasts longer than all of them.
+                begun = datetime_from_iso(transaction["@timestamp"])
+                ends = [(datetime_from_iso(span["@timestamp"]) - begun).total_seconds() * 1_000_000 + span["span"]["duration"]["us"] for span in attempts]
+                self.assertGreater(transaction["transaction"]["duration"]["us"], max(ends))
+                for earlier, later in zip(attempts, attempts[1:]):
+                    self.assertGreater((datetime_from_iso(later["@timestamp"]) - datetime_from_iso(earlier["@timestamp"])).total_seconds() * 1_000_000, earlier["span"]["duration"]["us"])
                 # Each hangs off its request; an orphan draws "the trace document is incomplete" over the waterfall.
                 for attempt in attempts:
                     self.assertEqual(attempt["parent"]["id"], transaction["transaction"]["id"])
@@ -203,10 +208,40 @@ class SurfaceDataTests(unittest.TestCase):
             # One root per trace: two transactions sharing a trace.id would double its spans.
             roots = [transaction["trace"]["id"] for transaction in transactions]
             self.assertEqual(len(roots), len(set(roots)))
-            started = [datetime_from_iso(value) for value in sorted(span["@timestamp"] for span in spans if span["trace"]["id"] == transactions[-1]["trace"]["id"])]
-            self.assertTrue(all((later - earlier).total_seconds() > 0.5 for earlier, later in zip(started, started[1:])))
         # Runs differ in how many times a request calls the dependency.
         self.assertEqual(attempt_counts, {2, 3, 4})
+
+    def test_every_apm_incident_group_spreads_across_the_latency_distribution(self):
+        """APM's Latency distribution buckets a transaction group's requests on a log scale, 100 buckets from
+        the fastest request to twice the slowest (Kibana 9.5.2). Requests that all took one authored time
+        land in its first bucket and leave the chart empty, so each request runs at its own pace
+        (_request_paces): the incident's group reaches across most of the chart, in many buckets. The
+        slow-dependency pack's requests all stay above the 2.5-second limit its briefing names, and the slow
+        call keeps the share of each request that its copy states."""
+        for pack in sorted(path.parent.name for path in (ROOT / "learning/scenarios").glob("*/scenario.json")):
+            template = json.loads((ROOT / "learning/scenarios" / pack / "scenario.json").read_text())
+            if template["starting_view"]["app"] != "apm":
+                continue
+            for seed in (7, 8, 9):
+                documents, _streams, parameters = self.run_data(pack, seed)
+                manifest = self.controller.materialize(template, seed, run_id=f"run-{seed:012d}")
+                signal = manifest["scenario"]["provisioning"]["seeded_events"]["signal"]
+                group = [document for document in documents if document.get("processor", {}).get("event") == "transaction"
+                         and document["service"]["name"] == signal["service"]["name"] and document["transaction"]["name"] == signal["transaction"]["name"]]
+                durations = [document["transaction"]["duration"]["us"] for document in group]
+                low, high = min(durations), 2 * max(durations)
+                bucket = lambda value: int(99 * math.log(value / low) / math.log(high / low))
+                with self.subTest(pack=pack, seed=seed):
+                    self.assertGreaterEqual(len(durations), 30)
+                    # The slowest request is over halfway across the chart (its last half holds only the 2x).
+                    self.assertGreaterEqual(bucket(max(durations)), 50)
+                    self.assertGreaterEqual(len({bucket(value) for value in durations}), 15)
+                    if pack == "slow-dependency-trace":
+                        self.assertGreater(low, 2_500_000)
+                        spans = {document["trace"]["id"]: document["span"]["duration"]["us"] for document in documents
+                                 if document.get("processor", {}).get("event") == "span" and document["span"]["name"] == parameters["incident"]["operation"]}
+                        for document in group:
+                            self.assertEqual(round(100 * spans[document["trace"]["id"]] / document["transaction"]["duration"]["us"]), parameters["durations"]["share"])
 
     def test_a_hosts_log_evidence_belongs_to_that_host(self):
         # The step reads the outlier's own Logs tab, which lists only lines carrying its host.name.
@@ -357,7 +392,9 @@ class BackgroundRequestTests(unittest.TestCase):
         for pack, manifest in self.manifests():
             anchor = datetime.fromisoformat(manifest["created_at"])
             background = self.controller._background_requests(manifest)
-            seeded = self.controller.generate_seeded_events(manifest)
+            # A pack's everyday failures (_everyday_failures) reach as far as the background, and are not the incident.
+            everyday = {document["trace"]["id"] for _offset, document in self.controller._everyday_failures(manifest)}
+            seeded = [document for document in self.controller.generate_seeded_events(manifest) if document["trace"]["id"] not in everyday]
             # The incident's own lines: logged by failures and never by a request that succeeded (a
             # background warning shows up on both).
             messages = lambda outcome: {self.controller._lookup_nested(document, "message") for document in seeded
@@ -375,8 +412,8 @@ class BackgroundRequestTests(unittest.TestCase):
                 outside = [moment for moment in moments if not anchor - timedelta(hours=1) < moment < anchor - timedelta(seconds=90)]
                 gaps = [(later - earlier).total_seconds() for earlier, later in zip(outside, outside[1:]) if later < anchor - timedelta(hours=1) or earlier > anchor - timedelta(seconds=90)]
                 self.assertLess(max(gaps), 300)
-                # and never the incident: no failed request, none of its messages.
-                self.assertFalse([document for document in background if self.controller._lookup_nested(document, "event.outcome") == "failure"])
+                # and never the incident: no failed request but the everyday ones, none of its messages.
+                self.assertFalse([document for document in background if self.controller._lookup_nested(document, "event.outcome") == "failure" and document["trace"]["id"] not in everyday])
                 self.assertFalse({self.controller._lookup_nested(document, "message") for document in background} & signal_messages)
 
     def test_the_incident_is_seeded_without_the_background_which_follows_on_its_own(self):

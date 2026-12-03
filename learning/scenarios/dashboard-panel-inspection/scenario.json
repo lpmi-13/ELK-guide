@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "id": "dashboard-panel-inspection",
-  "version": 4,
+  "version": 5,
   "title": "Inspect two panels that disagree",
   "type": "analysis",
   "classification": "core",
@@ -33,6 +33,15 @@
       "signal_count": "${param.volume.rejected}",
       "signal_window_seconds": [10, 360],
       "noise_count": 100,
+      "everyday_failures": {
+        "interval_seconds": 90,
+        "unlike": ["http.response.status_code"],
+        "kinds": [
+          {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 404}}, "message": "requested item not found"},
+          {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 401}}, "message": "access token expired"},
+          {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 400}}, "message": "request failed validation"}
+        ]
+      },
       "signal": {
         "service": {"name": "${param.incident.service}"},
         "event": {"outcome": "failure"},

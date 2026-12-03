@@ -47,8 +47,25 @@
        scrolls on its own, so the controls (and Start) are always on screen. Its height comes from the
        layout, not its content, so the form never jumps while the catalog loads. */
     .launch-layout { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(150px, 1fr) auto; gap: clamp(12px, 2vh, 20px); margin-top: clamp(10px, 1.8vh, 16px); }
-    .scenario-catalog { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 300px),1fr));grid-auto-rows:min-content;align-content:start;gap:12px;min-height:0;margin:0;overflow:auto;overscroll-behavior:contain;padding:3px 6px 3px 3px; }
-    .scenario-catalog .catalog-msg { grid-column:1/-1;align-self:center;margin:0;text-align:center;color:#9fb2c1; }
+    /* The catalog column: the area filter stays put above the cards, which are grouped by the part of
+       Kibana each scenario uses, and only the cards scroll. Each group's heading stays at the top of the
+       list while its cards are in view. */
+    .catalog-column { display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0; }
+    .area-filter { flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
+    .area-filter[hidden] { display:none; }
+    .area-filter-label { margin-right:2px;color:#c6d4df;font-size:15px;font-weight:650; }
+    .area-chip { display:inline-flex;align-items:baseline;gap:7px;margin:0;padding:6px 12px;border:1px solid #3d566b;border-radius:6px;background:#10202e;color:#c6d4df;font-size:15px;font-weight:650;line-height:1.3;cursor:pointer; }
+    .area-chip .area-count { color:#76cdb0;font-size:14px;font-weight:400; }
+    .area-chip:hover,.area-chip:has(input:checked) { border-color:#43d7a0;box-shadow:inset 0 0 0 1px #43d7a0;color:#eef5fb; }
+    .area-chip:has(input:focus-visible) { outline:3px solid #ffb000;outline-offset:2px; }
+    .scenario-catalog { flex:1 1 auto;display:flex;flex-direction:column;gap:20px;min-height:0;margin:0;overflow:auto;overscroll-behavior:contain;padding:0 6px 3px 3px; }
+    .scenario-catalog .catalog-msg { margin:auto 0;text-align:center;color:#9fb2c1; }
+    .scenario-group { display:flex;flex-direction:column;gap:12px; }
+    .scenario-group[hidden] { display:none; }
+    .group-heading { position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;row-gap:2px;margin:0;padding:3px 0 9px;border-bottom:1px solid #2e4559;background:#142331;font-size:18px;line-height:1.3; }
+    .group-heading .group-count { color:#76cdb0;font-size:15px;font-weight:400; }
+    .group-heading .group-about { flex-basis:100%;color:#9fb2c1;font-size:15px;font-weight:400; }
+    .group-cards { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 300px),1fr));grid-auto-rows:min-content;gap:12px;padding-top:3px; }
     /* Keep descriptions level even when neighboring titles wrap differently. */
     .scenario-card { position:relative;display:flex;flex-direction:column;gap:6px;box-sizing:border-box;margin:0;padding:15px 16px;border:1px solid #3d566b;border-radius:8px;background:#10202e;color:#eef5fb;font-weight:400;cursor:pointer; }
     .scenario-card:hover:not(.disabled),.scenario-card:has(input:checked) { border-color:#43d7a0;box-shadow:inset 0 0 0 1px #43d7a0; }
@@ -85,7 +102,9 @@
     }
     @media (max-width: 760px) {
       .intro { font-size: 15px; line-height: 1.45; }
-      .launch-layout { grid-template-rows: minmax(200px, 1fr) auto; }
+      .launch-layout { grid-template-rows: minmax(240px, 1fr) auto; }
+      .catalog-column { gap: 8px; }
+      .area-filter { gap: 6px; }
       .launch-controls .muted { display: none; }
       .field-help { font-size: 13px; }
       .launch-controls { grid-template-columns: minmax(0, 1fr); }
@@ -95,6 +114,10 @@
       .scenario-card .brief { font-size: 15px; }
       .scenario-card .meta { font-size: 14px; }
       .field-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .area-filter-label { display: none; }
+      .area-chip { padding: 4px 9px; font-size: 14px; }
+      .group-heading { font-size: 17px; padding-bottom: 6px; }
+      .group-heading .group-about { display: none; }
     }
     /* Tight heights: drop the secondary lines first, so the cards keep their room. */
     @media (max-height: 760px) {
@@ -104,6 +127,7 @@
     @media (max-height: 640px) {
       .intro { display: none; }
       .field-help { display: none; }
+      .group-heading .group-about { display: none; }
     }
     /* Too short for one screen (a phone on its side): the page scrolls, and the catalog keeps a usable height. */
     @media (max-height: 520px) {
@@ -124,7 +148,12 @@
       </div>
       <p class="intro">Pick a production problem and investigate it in Kibana. Watch a demonstration, then try it yourself with guided practice. You only read data here, so nothing you do can change it.</p>
       <form id="start-form" class="launch-layout">
-        <div id="scenario-catalog" class="scenario-catalog" role="radiogroup" aria-label="Available scenarios"><p class="catalog-msg" role="status">Loading scenarios…</p></div>
+        <div class="catalog-column">
+          <div id="area-filter" class="area-filter" role="radiogroup" aria-labelledby="area-filter-label" hidden>
+            <span id="area-filter-label" class="area-filter-label">Show</span>
+          </div>
+          <div id="scenario-catalog" class="scenario-catalog" role="group" aria-label="Available scenarios"><p class="catalog-msg" role="status">Loading scenarios…</p></div>
+        </div>
         <div class="launch-controls">
           <div class="control-group">
             <label id="mode-label" for="mode">Assistance mode</label>
@@ -198,12 +227,121 @@
       } catch (_error) { /* storage may be unavailable */ }
     }
 
-    // Each card is a native radio button (hidden) inside its label, so the group gets one tab stop, arrow
+    // The parts of Kibana a scenario can use (the catalog's `surface`): each is a group of cards with a
+    // heading, and a choice in the area filter above them.
+    const AREAS = {
+      discover: {label: 'Discover', about: 'Search, filter and count log records.'},
+      alerts: {label: 'Alerts', about: 'Triage alerts and follow them to the records behind them.'},
+      dashboard: {label: 'Dashboards', about: 'Read dashboard panels and open the records behind them.'},
+      apm: {label: 'APM', about: 'Follow requests through services and traces.'},
+      infrastructure: {label: 'Infrastructure', about: 'Compare hosts and pods by their metrics.'},
+    };
+    function areaOf(item) {
+      const id = String(item.surface || 'other');
+      return {id, ...(AREAS[id] || {label: id.charAt(0).toUpperCase() + id.slice(1), about: ''})};
+    }
+    // The areas in the order the catalog first lists them, each with its scenarios.
+    function catalogAreas() {
+      const areas = new Map();
+      for (const item of catalogEntries) {
+        const area = areaOf(item);
+        if (!areas.has(area.id)) areas.set(area.id, {...area, items: []});
+        areas.get(area.id).items.push(item);
+      }
+      return [...areas.values()];
+    }
+    const areaFilter = document.querySelector('#area-filter');
+    let shownArea = 'all';
+    try { shownArea = sessionStorage.getItem('catalog:area') || 'all'; } catch (_error) { /* storage may be unavailable */ }
+
+    // The filter is a row of native radio buttons, like the cards: one tab stop, arrow keys move the choice.
+    function renderAreaFilter() {
+      const areas = catalogAreas();
+      if (shownArea !== 'all' && !areas.some(area => area.id === shownArea)) shownArea = 'all';
+      const choices = [{id: 'all', label: 'All areas', count: catalogEntries.length}, ...areas.map(area => ({id: area.id, label: area.label, count: area.items.length}))];
+      areaFilter.replaceChildren(areaFilter.querySelector('#area-filter-label'));
+      for (const choice of choices) {
+        const chip = document.createElement('label');
+        chip.className = 'area-chip';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'area';
+        input.value = choice.id;
+        input.className = 'visually-hidden';
+        input.checked = choice.id === shownArea;
+        const name = document.createElement('span');
+        name.textContent = choice.label;
+        const count = document.createElement('span');
+        count.className = 'area-count';
+        count.textContent = String(choice.count);
+        count.setAttribute('aria-label', `${choice.count} scenario${choice.count === 1 ? '' : 's'}`);
+        input.addEventListener('change', () => {
+          if (!input.checked) return;
+          shownArea = choice.id;
+          try { sessionStorage.setItem('catalog:area', shownArea); } catch (_error) { /* storage may be unavailable */ }
+          applyAreaFilter();
+        });
+        chip.append(input, name, count);
+        areaFilter.append(chip);
+      }
+      // One area needs no filter.
+      areaFilter.hidden = areas.length < 2;
+    }
+
+    // Show the chosen area's group (or every group). A selected card the filter hides is let go for the first
+    // card the learner can start in view, so Start never starts a scenario that isn't on screen.
+    function applyAreaFilter() {
+      for (const group of scenarioCatalog.querySelectorAll('.scenario-group')) {
+        group.hidden = shownArea !== 'all' && group.dataset.area !== shownArea;
+      }
+      scenarioCatalog.scrollTop = 0;
+      const visible = item => shownArea === 'all' || areaOf(item).id === shownArea;
+      const current = catalogEntries.find(item => item.id === selectedScenario);
+      if (current && visible(current)) return;
+      const first = catalogEntries.find(item => item.available && visible(item));
+      selectedScenario = first?.id || '';
+      for (const input of scenarioCatalog.querySelectorAll('input[name="scenario"]')) input.checked = input.value === selectedScenario;
+      document.querySelector('#start').disabled = !selectedScenario;
+      cacheCatalog();
+      if (selectedScenario) schedulePrepare();
+      else discardPrepared();
+    }
+
+    // Each card is a native radio button (hidden) inside its label, so the cards get one tab stop, arrow
     // keys move the choice, and a screen reader hears the title as the name and the rest as its description.
     // Choosing a card only changes which radio is checked: nothing is re-rendered, so focus stays put.
+    // The cards are grouped by area, each group under its heading.
     function renderCatalog() {
       const focused = document.activeElement?.name === 'scenario' ? document.activeElement.value : null;
       scenarioCatalog.replaceChildren();
+      const groups = new Map();
+      for (const area of catalogAreas()) {
+        const group = document.createElement('section');
+        group.className = 'scenario-group';
+        group.dataset.area = area.id;
+        group.setAttribute('role', 'radiogroup');
+        const heading = document.createElement('h3');
+        heading.className = 'group-heading';
+        heading.id = `area-${area.id}`;
+        const name = document.createElement('span');
+        name.textContent = area.label;
+        const count = document.createElement('span');
+        count.className = 'group-count';
+        count.textContent = `${area.items.length} scenario${area.items.length === 1 ? '' : 's'}`;
+        heading.append(name, count);
+        if (area.about) {
+          const about = document.createElement('span');
+          about.className = 'group-about';
+          about.textContent = area.about;
+          heading.append(about);
+        }
+        group.setAttribute('aria-labelledby', heading.id);
+        const cards = document.createElement('div');
+        cards.className = 'group-cards';
+        group.append(heading, cards);
+        scenarioCatalog.append(group);
+        groups.set(area.id, cards);
+      }
       for (const [index, item] of catalogEntries.entries()) {
         const card = document.createElement('label');
         card.className = `scenario-card${item.available ? '' : ' disabled'}`;
@@ -225,7 +363,8 @@
         const meta = document.createElement('span');
         meta.className = 'meta';
         meta.id = `${id}-meta`;
-        meta.textContent = `${item.surface} · level ${item.difficulty} · ${item.estimated_minutes} min · ${item.skills.join(', ')}`;
+        // The area is the group's heading, so the card's own line starts at its level.
+        meta.textContent = `level ${item.difficulty} · ${item.estimated_minutes} min · ${item.skills.join(', ')}`;
         const described = [brief.id];
         card.append(input, title, brief);
         if (!item.available) {
@@ -247,10 +386,14 @@
           document.querySelector('#start').disabled = false;
           schedulePrepare();
         });
-        scenarioCatalog.append(card);
+        groups.get(areaOf(item).id).append(card);
         if (focused === item.id) input.focus();
       }
       if (!catalogEntries.length) catalogMessage('No scenarios are available.');
+      renderAreaFilter();
+      for (const group of scenarioCatalog.querySelectorAll('.scenario-group')) {
+        group.hidden = shownArea !== 'all' && group.dataset.area !== shownArea;
+      }
     }
 
     // Preparing ahead. While the learner picks a mode, the selected card is prepared with the key on screen
@@ -357,9 +500,15 @@
       catalogEntries = catalog.scenarios;
       // Keep a still-valid selection (e.g. one restored from cache on reload)
       // instead of snapping back to the first card and flickering the highlight.
-      const stillSelectable = catalogEntries.some(item => item.id === selectedScenario && item.available);
+      const inView = item => shownArea === 'all' || areaOf(item).id === shownArea;
+      const stillSelectable = catalogEntries.some(item => item.id === selectedScenario && item.available && inView(item));
       if (!stillSelectable) {
-        const first = catalogEntries.find(item => item.available && item.classification === 'core');
+        let first = catalogEntries.find(item => item.available && item.classification === 'core' && inView(item));
+        // Nothing in the remembered area can start: show every area again.
+        if (!first) {
+          shownArea = 'all';
+          first = catalogEntries.find(item => item.available && item.classification === 'core');
+        }
         selectedScenario = first?.id || '';
       }
       document.querySelector('#start').disabled = !selectedScenario;

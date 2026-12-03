@@ -111,7 +111,7 @@
         if (bar.value !== value) bar.value = value;
         if (window.__done && now - doneAt >= 650) {
           bar.value = 1000;
-          document.title = 'Opening Kibana…';
+          document.title = 'Preparing Kibana data…';
           leave();
           return;
         }

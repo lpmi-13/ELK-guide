@@ -39,7 +39,7 @@ globalThis.KibanaApplicationAdapters.push({
     return {
       space: match[1],
       environment: home.searchParams.get('environment') || config.runId || 'ENVIRONMENT_ALL',
-      rangeFrom: home.searchParams.get('rangeFrom') || 'now-1h',
+      rangeFrom: home.searchParams.get('rangeFrom') || 'now-15m',
       rangeTo: home.searchParams.get('rangeTo') || 'now',
     };
   },

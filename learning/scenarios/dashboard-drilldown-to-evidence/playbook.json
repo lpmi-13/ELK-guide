@@ -7,14 +7,14 @@
     "title": "Dashboard drilldown complete",
     "checks": [
       {"title": "Time range", "detail": "We started the dashboard's window just before the report."},
-      {"title": "The failing service", "detail": "We started from the failures and selected the service they came from."},
+      {"title": "The failing service", "detail": "We started from the failures and selected the service with the most of them."},
       {"title": "Records behind the chart", "detail": "We opened the records behind the chart, and they showed the route and the error the failures shared."}
     ],
     "answer": {
       "finding": "${truth.finding}",
       "scope": "${truth.scope}",
       "conclusion": "${truth.conclusion}",
-      "evidence": "Every failure in the window came from ${truth.finding}, and the records behind the chart show ${truth.scope} and ${param.incident.error_type}."
+      "evidence": "${truth.finding} had the most failures in the window, and the records behind the chart show ${truth.scope} and ${param.incident.error_type}."
     }
   }},
   "goal_overrides": {
@@ -35,17 +35,17 @@
     },
     "isolate": {
       "title": "Select the failing service",
-      "narration": "Start from the failures. Find the panel that splits failed requests by service, and click the service they come from, so every panel filters to it.",
+      "narration": "Start from the failures. Find the panel that splits failed requests by service, and click the service with the most failures, so every panel filters to it.",
       "reasoning": "Which service is failing tells you which team owns the problem, so the service is the first split to read.",
       "evidence": "Every panel now shows only the selected service.",
       "demonstration": {
-        "narration": "I'll start from the failures. Failures by service splits them by the service that served them. I'll click the one they come from, so every panel filters to it.",
+        "narration": "I'll start from the failures. Failures by service splits them by the service that served them. I'll click the one with the most failures, so every panel filters to it.",
         "reasoning": "Which service is failing tells you which team owns the problem, so the service is the first split to read. Clicking it in the chart filters every panel, without editing the dashboard.",
-        "evidence": "Failures by service lists only ${var.value}, so every failure in this window comes from it. Every panel now filters to ${var.value}. Next, check the records behind the chart."
+        "evidence": "Failures by service splits this window's failures between services, and ${var.value} has the most. Every panel now filters to ${var.value}. Next, check the records behind the chart."
       },
       "drifts": [
-        {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check Failures by service to see which service the failures come from."},
-        {"action": ["panel_value_selected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.value}"}], "note": "You selected ${action.value}. Check Failures by service to see which service the failures come from."}
+        {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check Failures by service to see which service has the most failures."},
+        {"action": ["panel_value_selected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.value}"}], "note": "You selected ${action.value}. Check Failures by service to see which service has the most failures."}
       ],
       "hints": [
         "Start from the failures, and find the panel that splits them by service.",

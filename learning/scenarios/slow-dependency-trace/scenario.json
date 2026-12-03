@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "id": "slow-dependency-trace",
-  "version": 4,
+  "version": 5,
   "title": "Find a slow dependency in a trace",
   "type": "investigation",
   "classification": "core",
@@ -133,7 +133,7 @@
       "seeded-events"
     ],
     "seeded_events": {
-      "signal_count": 36,
+      "signal_count": 60,
       "noise_count": 90,
       "signal": {
         "service": {

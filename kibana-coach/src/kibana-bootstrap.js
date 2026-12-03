@@ -202,7 +202,7 @@ function showCoachBootOverlay() {
   const overlay = document.createElement('div');
   overlay.id = 'incident-coach-boot';
   overlay.setAttribute('role', 'status');
-  overlay.setAttribute('aria-label', 'Opening Kibana');
+  overlay.setAttribute('aria-label', 'Preparing Kibana data');
   overlay.innerHTML =
     '<style>' +
     '#incident-coach-boot{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;' +
@@ -218,7 +218,7 @@ function showCoachBootOverlay() {
     '#incident-coach-boot{transition:none;}}' +
     '</style>' +
     '<div class="icb-spinner" aria-hidden="true"></div>' +
-    '<p class="icb-text">Opening Kibana…</p>';
+    '<p class="icb-text">Preparing Kibana data…</p>';
   document.documentElement.append(overlay);
 
   let removed = false;

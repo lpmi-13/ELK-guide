@@ -398,6 +398,12 @@ def guided_practice_complete(session):
     )
 
 
+# APM opens on the last 15 minutes. A run's requests reach about 10 minutes back, so APM's charts over
+# time (latency, failed transaction rate) fill most of their width, in finer buckets than an hour's.
+# scenario-controller/controller.py's starting_url uses the same window.
+APM_WINDOW = "now-15m"
+
+
 def run_investigation_url(manifest):
     space_id = manifest.get("space_id")
     starting = manifest["scenario"].get("starting_view", {})
@@ -405,7 +411,7 @@ def run_investigation_url(manifest):
     path = path.replace("${run_id}", manifest["run_id"]).replace("${space_id}", space_id or "")
     if starting.get("app") == "apm" and "environment=" not in path:
         separator = "&" if "?" in path else "?"
-        path = f"{path}{separator}environment={quote(manifest['run_id'], safe='')}&rangeFrom=now-1h&rangeTo=now"
+        path = f"{path}{separator}environment={quote(manifest['run_id'], safe='')}&rangeFrom={APM_WINDOW}&rangeTo=now"
     prefix = f"/s/{space_id}" if space_id else ""
     return f"{os.getenv('PUBLIC_KIBANA_URL', 'http://localhost:5601').rstrip('/')}{prefix}{path}"
 

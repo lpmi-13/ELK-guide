@@ -7,14 +7,14 @@
     "title": "Panel inspection complete",
     "checks": [
       {"title": "Time range", "detail": "We started the dashboard's window just before the report."},
-      {"title": "The status code", "detail": "We started from the failures and selected the status code they returned."},
+      {"title": "The status code", "detail": "We started from the failures and selected the status code they returned most."},
       {"title": "How the panel counts", "detail": "We inspected the request of the panel that counted them, and saw which status codes it counts."}
     ],
     "answer": {
       "finding": "${truth.finding}",
       "scope": "${truth.scope}",
       "conclusion": "${truth.conclusion}",
-      "evidence": "Failed requests counts ${truth.scope}, and every failure in the window returned ${truth.finding}."
+      "evidence": "Failed requests counts ${truth.scope}, and the failures in the window returned ${truth.finding} more than any other code."
     }
   }},
   "goal_overrides": {
@@ -35,18 +35,18 @@
     },
     "isolate": {
       "title": "Select the status code of the failures",
-      "narration": "Start from the failures. Find the panel that splits failed requests by status code, and click the code they returned, so every panel filters to it.",
+      "narration": "Start from the failures. Find the panel that splits failed requests by status code, and click the code they returned most, so every panel filters to it.",
       "reasoning": "A status code says which side a failure is on. Codes from 500 up are server errors. Codes from 400 to 499 mean the server turned the request away.",
       "evidence": "Every panel now shows only the selected status code.",
       "demonstration": {
-        "narration": "I'll start from the failures. Failed requests by status code splits them by the code each request returned. I'll click the code they returned, so every panel filters to it.",
+        "narration": "I'll start from the failures. Failed requests by status code splits them by the code each request returned. I'll click the code they returned most, so every panel filters to it.",
         "reasoning": "A status code says which side a failure is on. Codes from 500 up are server errors, and codes from 400 to 499 mean the server turned the request away. So the status code is the first split to read.",
-        "evidence": "Every failed request in this window returned ${var.value}, so it is the only code in the panel. With every panel filtered to it, ${var.headline_panel} still shows these failures, while ${var.server_panel} shows nothing.",
+        "evidence": "Failed requests in this window returned ${var.value} more than any other code. With every panel filtered to it, ${var.headline_panel} still shows these failures, while ${var.server_panel} shows nothing.",
         "evidence_focus": {"kind": "panel_filter", "value": "${var.value}", "panels": ["${var.headline_panel}", "${var.server_panel}"]}
       },
       "drifts": [
-        {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check which status codes the failures in the window returned."},
-        {"action": ["panel_value_selected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.value}"}], "note": "You selected ${action.value}. Check which status codes the failures in the window returned."}
+        {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check which status code the failures in the window returned most."},
+        {"action": ["panel_value_selected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.value}"}], "note": "You selected ${action.value}. Check which status code the failures in the window returned most."}
       ],
       "hints": [
         "Start from the failures, and find the panel that splits them by status code.",

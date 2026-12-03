@@ -13,7 +13,7 @@
     "transaction": "${param.incident.transaction}",
     "decisive": "${param.incident.operation}",
     "trace_evidence": "The highlighted waterfall draws this request's steps as bars on a timeline. Under the ${param.incident.transaction} transaction, one span, ${param.incident.operation}, runs for almost the whole request. A span is one step inside a request, such as a call to another service.",
-    "inspect_evidence": "The highlighted Span details show that ${param.incident.operation} took ${param.durations.span_ms} ms of this ${param.durations.total_ms} ms request. ${truth.conclusion}"
+    "inspect_evidence": "The highlighted Span details show how long ${param.incident.operation} took, and its share of this request: ${param.durations.share}%. ${truth.conclusion}"
   },
   "overrides": {
     "demonstration_summary": {
@@ -36,7 +36,7 @@
         "finding": "${truth.finding}",
         "scope": "${truth.scope}",
         "conclusion": "${truth.conclusion}",
-        "evidence": "Span details named ${truth.finding}: ${param.durations.span_ms} ms of a ${param.durations.total_ms} ms ${truth.scope} request."
+        "evidence": "Span details named ${truth.finding}: ${param.durations.share}% of the time of a ${truth.scope} request."
       }
     }
   },
@@ -79,7 +79,7 @@
       "demonstration": {
         "narration": "${var.transaction} has a much higher average latency than ${var.peer}. I'll open ${var.transaction}, to look at requests of that one kind.",
         "reasoning": "A service's latency mixes every kind of request it handles. One transaction group holds requests of one kind, so its samples show where their time goes.",
-        "evidence": "The highlighted Latency distribution counts this group's requests by how long they took. Every request sits in one bar, above the 2.5-second limit in the report. So the slowness is in every request of this kind, not in a few.",
+        "evidence": "The highlighted Latency distribution counts this group's requests by how long they took. The bars start above 2.5 seconds, the limit in the report, and spread out to the right. So every request of this kind is slow, not just a few.",
         "evidence_focus": {
           "kind": "registered",
           "names": [
@@ -122,7 +122,7 @@
       "reasoning": "A latency chart can't show where the time went. A trace shows one request's steps in order, and how long each one took.",
       "evidence": "The waterfall shows each step of this request as a bar on a timeline.",
       "demonstration": {
-        "narration": "Every request of this kind took about as long, so any sample is typical. I'll step to the next one and read its waterfall: one request's steps on a timeline.",
+        "narration": "Every request of this kind took longer than the 2.5-second limit, so any sample is typical. I'll step to the next one and read its waterfall: one request's steps on a timeline.",
         "reasoning": "A latency chart can't show where the time went. A trace shows one request's steps in order, and how long each one took.",
         "evidence": "${var.trace_evidence}"
       },
