@@ -116,6 +116,6 @@ Lessons for the next session:
 - To deploy a fix during a session, pause between invocations. The driver waits while its pause file exists. Wait for the running invocation with `pgrep -f "^node gremlin.mjs --scenario"`. The pattern must be anchored, or it matches its own shell.
 - Fixes to shared coach code made after a pack last ran need a final coach audit. G-13's was 16/16 for the seven Discover packs and `esql-top-failing-routes`, and 10/10 for the hidden packs that share code (`../recordings/audit/g13-final-discover`, `g13-final-hidden`).
 
-Verification: Python 260 tests, node 208 (coach and recorder), and the protocol check passed on the final code. Nothing from this checkpoint is committed yet.
+Verification: Python 260 tests, node 208 (coach and recorder), and the protocol check passed on the final code. Committed in `777dd0e` and published in rootfs `v15` (2026-12-03).
 
 Not covered by G-13: the narrow 960 × 720 viewport, seeds other than 41 and 71, and challenge mode on the hidden packs.

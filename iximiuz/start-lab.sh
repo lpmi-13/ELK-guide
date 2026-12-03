@@ -24,9 +24,9 @@ PUBLIC_KIBANA_URL=
 PUBLIC_LAUNCHER_URL=/launcher
 TELEMETRY_KIBANA_URL=same-origin
 TELEMETRY_LEARNING_URL=same-origin
-# Kibana Quest's playground page. Set it only once a quest version with an incident is published
-# (plan-docs/KIBANA_QUEST.md, release gates): until then the launcher and debriefs show no quest link.
-KIBANA_QUEST_URL=
+# Kibana Quest's playground page, the URL the contract's Links line records (plan-docs/KIBANA_QUEST.md).
+# Its release gate is open: quest v1 was published with an incident on 2026-12-02. Empty hides the link.
+KIBANA_QUEST_URL=https://labs.iximiuz.com/playgrounds/kibana-quest-6f3e22af
 EOF
 
 LAB_PREBUILT=1 ./build-all.sh

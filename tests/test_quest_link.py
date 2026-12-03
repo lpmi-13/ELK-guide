@@ -39,13 +39,17 @@ class QuestSettingTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(server.quest_url(value))
 
-    def test_the_link_is_off_until_the_quest_is_published(self):
-        """Release gate: the guide's quest link goes live only with a published quest, so the setting is
-        empty in the local stack and in the published playground until Q-13 records the URL."""
+    def test_the_published_lab_links_to_the_quest_page_the_contract_records(self):
+        """Release gate: the guide's quest link goes live only with a published quest. Q-13 published one with
+        an incident and recorded its page in the contract's Links line, so the published playground sets the
+        URL. The local stack leaves it empty unless .env sets it, and then nothing shows."""
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertEqual(compose.count("KIBANA_QUEST_URL: ${KIBANA_QUEST_URL:-}"), 2)
         start = (ROOT / "iximiuz" / "start-lab.sh").read_text(encoding="utf-8")
-        self.assertRegex(start, r"(?m)^KIBANA_QUEST_URL=$")
+        setting = re.search(r"(?m)^KIBANA_QUEST_URL=(.*)$", start)
+        self.assertIsNotNone(setting, "start-lab.sh no longer writes KIBANA_QUEST_URL")
+        self.assertEqual(setting.group(1), "https://labs.iximiuz.com/playgrounds/kibana-quest-6f3e22af")
+        self.assertEqual(server.quest_url(setting.group(1)), setting.group(1))
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("KIBANA_QUEST_URL", None)
             fresh = load_module("learning_server_quest_default", ROOT / "learning-service" / "server.py")
