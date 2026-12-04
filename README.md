@@ -13,9 +13,9 @@ The MVP is fourteen scenarios, each offered in Demonstration and Guided modes (d
 
 | Scenario | Pack | Kibana UI it shows | In the launcher |
 | --- | --- | --- | --- |
-| Triage an alert you don't know | `active-alert-triage` | The Alerts page, an alert's details and View in Discover | Yes |
+| Triage an alert you're not familiar with | `active-alert-triage` | The Alerts page, an alert's details and View in Discover | Yes |
 | Drill down from a dashboard spike | `dashboard-drilldown-to-evidence` | A dashboard, filtering every panel from one value, and Explore in Discover | Yes |
-| Inspect two panels that disagree | `dashboard-panel-inspection` | A panel's Inspect flyout and its request | Yes |
+| Inspect a panel that looks normal | `dashboard-panel-inspection` | A panel's Inspect flyout and its request | Yes |
 | Rank failing routes with ES\|QL | `esql-top-failing-routes` | The ES\|QL query language, its editor and results table | Yes |
 | Compare before and after a release | `esql-before-after-deploy` | ES\|QL time buckets (`BUCKET`) and the chart Discover draws from an ES\|QL result | Yes |
 | Find a slow dependency in a trace | `slow-dependency-trace` | APM services, transactions, the trace waterfall and span details | Yes |

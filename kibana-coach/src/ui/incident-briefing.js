@@ -100,7 +100,11 @@ class IncidentBriefing {
     factList.id = 'incident-briefing-facts';
     for (const value of facts) {
       const item = this.node('li', 'briefing-fact');
-      item.append(this.node('p', '', value));
+      const text = this.node('p', '');
+      // A quoted name, such as the alert rule that fired, is set apart as it is on the coach's cards.
+      if (typeof IncidentCoachPanel !== 'undefined') IncidentCoachPanel.fillText(text, value);
+      else text.textContent = value;
+      item.append(text);
       factList.append(item);
     }
     main.append(eyebrow, title, factList);
@@ -127,9 +131,9 @@ class IncidentBriefing {
     if (loading) {
       footer.classList.add('loading');
       countdownText.hidden = true;
-      timing.prepend(this.node('span', 'briefing-loading-copy', 'Kibana is still opening. Read the briefing while it loads.'));
+      timing.prepend(this.node('span', 'briefing-loading-copy', 'Preparing Kibana… Read the briefing while it loads.'));
       begin.disabled = true;
-      begin.textContent = 'Opening Kibana…';
+      begin.textContent = 'Preparing Kibana…';
     }
 
     dialog.append(hero, main, footer);
@@ -227,6 +231,7 @@ class IncidentBriefing {
     .briefing-main { padding:26px 30px 20px; }
     .briefing-eyebrow { display:flex;align-items:center;gap:9px;color:#a12d22;font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase; }.briefing-eyebrow span:first-child::before { content:"";display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:#d13b2d;box-shadow:0 0 0 5px #d13b2d18; }.briefing-mode { padding-left:9px;border-left:1px solid #bdc9d3;color:#456074; }
     .incident-briefing h1 { max-width:650px;margin:11px 0 22px;font-size:29px;line-height:1.16;letter-spacing:-.025em;color:#0b2030; }
+    .incident-briefing .ui-name { font-family:ui-monospace,'SFMono-Regular','Cascadia Mono','Roboto Mono','DejaVu Sans Mono',Menlo,monospace;font-size:.9em;font-weight:600;color:#0a4772;background:#e1ecf8;border:1px solid #b3cae2;border-radius:5px;padding:0 .3em;-webkit-box-decoration-break:clone;box-decoration-break:clone; }
     .briefing-facts { display:grid;gap:14px;margin:0;padding:20px 22px;list-style:none;border:1px solid #d8e2e9;border-radius:12px;background:#fff;box-shadow:0 3px 12px #18364e0a; }.briefing-fact { position:relative;padding:0 0 0 22px; }.briefing-fact::before { content:"";position:absolute;left:2px;top:7px;width:8px;height:8px;border-radius:50%;background:#1784a8;box-shadow:0 0 0 4px #1784a815; }.briefing-fact p { margin:0;color:#21394a;font-size:14px;line-height:1.5; }
     .briefing-footer { position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 30px;border-top:1px solid #d6e0e7;background:#fff;box-shadow:0 -8px 28px #1730470c; }.briefing-footer.review { justify-content:flex-end; }.briefing-timing { flex:1;min-width:150px; }.briefing-countdown-copy { display:block;margin-bottom:7px;color:#5c7080;font-size:12px; }.briefing-seconds { color:#163247;font-variant-numeric:tabular-nums; }.briefing-timer-track { display:block;width:min(320px,100%);height:5px;overflow:hidden;border-radius:5px;background:#d9e5ec; }.briefing-timer-fill { display:block;width:100%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#0b8fbe,#43c79e);transform:scaleX(0);transform-origin:left;transition-property:transform;transition-timing-function:linear; }
     .briefing-begin { flex:0 0 auto;border:0;border-radius:8px;padding:10px 16px;background:#0879a5;color:#fff;font:700 13px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 5px 14px #0879a52e;cursor:pointer; }.briefing-begin:hover { background:#06688e; }.briefing-begin:focus-visible { outline:3px solid #55bde4;outline-offset:3px; }

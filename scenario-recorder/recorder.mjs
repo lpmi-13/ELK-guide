@@ -129,6 +129,7 @@ async function main() {
     for (const key of [
       'discover:docExplorerCalloutClosed',
       'discover:docExplorerUpdateCalloutClosed',
+      'core.warnings.publicBaseUrlMissingDismissed',
     ]) {
       localStorage.setItem(key, JSON.stringify(true));
     }

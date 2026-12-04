@@ -8,9 +8,21 @@ document.addEventListener('click', event => {
   const link = event.target.closest?.("a[data-test-subj^='alertDetailsPage_viewInDiscover_'][href]");
   if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
-  const destination = new URL(link.getAttribute('href'), location.href).href;
+  const destination = kibanaHere(link.getAttribute('href'));
   setTimeout(() => location.assign(destination), 150);
 }, true);
+
+// A Kibana link as it opens on this page's origin. Kibana writes an alert's link (kibana.alert.url) from
+// its server.publicBaseUrl when one is set: an alert made while it was http://localhost:5601 sent an
+// iximiuz learner to their own machine. A link to another origin's /s/<space>/... or /app/... is a
+// Kibana page, so it opens here, where this lab's Kibana is.
+function kibanaHere(href) {
+  const url = new URL(href, location.href);
+  if (url.origin !== location.origin && /^\/(s\/[^/]+\/)?app\//.test(url.pathname)) {
+    return `${location.origin}${url.pathname}${url.search}${url.hash}`;
+  }
+  return url.href;
+}
 
 globalThis.KibanaApplicationAdapters.push({
   name: 'alerts',
@@ -44,7 +56,7 @@ globalThis.KibanaApplicationAdapters.push({
       // Point at the link without following it: the step reports first, then the coach opens it here.
       const link = await host.waitFor(command.target, 20000, signal);
       await host.pointAt(link, coach, timingScale, signal, narration, {activate: false});
-      return {type: 'alert_source_opened', details: {value: value.value}, state_after: {app: 'alerts'}, navigate: new URL(link.getAttribute('href'), location.href).href};
+      return {type: 'alert_source_opened', details: {value: value.value}, state_after: {app: 'alerts'}, navigate: kibanaHere(link.getAttribute('href'))};
     }
     if (command.type === 'inspect_alert_reason') await this.reopenAlert(value.value, {details: false}, host, coach, timingScale, signal);
     const target = host.targetNaming(command.target, value.value, await host.waitFor(command.target, 20000, signal));

@@ -433,7 +433,7 @@ export class LearnerTab {
     }
     this.checkWording('incident briefing', state.briefing);
     await this.record.screenshot(this.page, 'briefing');
-    // The button stays disabled ("Opening Kibana…") until Kibana can answer a click.
+    // The button stays disabled ("Preparing Kibana…") until Kibana can answer a click.
     await this.click('.briefing-begin', 'Begin', 90000);
     return state;
   }

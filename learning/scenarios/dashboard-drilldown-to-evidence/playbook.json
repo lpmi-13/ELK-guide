@@ -41,7 +41,8 @@
       "demonstration": {
         "narration": "I'll start from the failures. Failures by service splits them by the service that served them. I'll click the one with the most failures, so every panel filters to it.",
         "reasoning": "Which service is failing tells you which team owns the problem, so the service is the first split to read. Clicking it in the chart filters every panel, without editing the dashboard.",
-        "evidence": "Failures by service splits this window's failures between services, and ${var.value} has the most. Every panel now filters to ${var.value}. Next, check the records behind the chart."
+        "evidence": "Failures by service splits this window's failures between services, and ${var.value} has the most. Every panel now filters to ${var.value}. Next, check the records behind the chart.",
+        "goal_focus": {"kind": "panel_filter", "panels": ["${var.panel}"]}
       },
       "drifts": [
         {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check Failures by service to see which service has the most failures."},

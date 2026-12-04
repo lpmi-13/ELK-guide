@@ -1,13 +1,13 @@
 {
   "schema_version": 2,
   "id": "dashboard-panel-inspection",
-  "version": 5,
-  "title": "Inspect two panels that disagree",
+  "version": 6,
+  "title": "Inspect a panel that looks normal",
   "type": "analysis",
   "classification": "core",
   "difficulty": 2,
   "estimated_minutes": 15,
-  "brief": "Two dashboard panels seem to disagree. Find out how each one is calculated, and which one answers the incident question.",
+  "brief": "Customers say requests are failing, but the dashboard's Failed requests panel looks normal. Find out which failures customers get, and why the panel doesn't count them.",
   "skills": ["panel-inspection", "aggregation", "filter-scope"],
   "required_capabilities": ["dashboard", "spaces", "saved_objects"],
   "parameters": {
@@ -34,11 +34,13 @@
       "signal_window_seconds": [10, 360],
       "noise_count": 100,
       "everyday_failures": {
-        "interval_seconds": 90,
+        "interval_seconds": 60,
         "unlike": ["http.response.status_code"],
         "kinds": [
           {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 404}}, "message": "requested item not found"},
+          {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 503}}, "error": {"type": "UpstreamTimeout"}, "message": "upstream request timed out"},
           {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 401}}, "message": "access token expired"},
+          {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 500}}, "error": {"type": "ConnectionReset"}, "message": "connection reset by peer"},
           {"event": {"outcome": "failure"}, "http": {"response": {"status_code": 400}}, "message": "request failed validation"}
         ]
       },
@@ -62,13 +64,12 @@
   "truth": {
     "answers": {
       "finding": "${param.incident.status} ${param.incident.status_text}",
-      "scope": "status codes from 400 up",
-      "conclusion": "The panels disagree because Failed requests counts client errors too. The rise is ${param.incident.status} ${param.incident.status_text} responses from ${param.incident.service}, which 5xx events over time leaves out."
+      "scope": "status codes from 500 up",
+      "conclusion": "Customers are getting ${param.incident.status} ${param.incident.status_text} from ${param.incident.service}. Failed requests counts only server errors, so it never showed them."
     },
     "accept": {
       "finding": ["${param.incident.status}", "${param.incident.status_text}"],
-      "scope": ["400", "4xx", "client error", "client errors"],
-      "server_errors": ["5xx", "server error", "server errors", "500"]
+      "scope": ["500", "5xx", "server error", "server errors"]
     },
     "assertions": [
       {"id": "signal", "kind": "es_count", "minimum": 25, "query": {"term": {"message.keyword": "${param.incident.service} request rejected"}}},
@@ -78,9 +79,9 @@
   "answer_schema": {
     "type": "comparison",
     "fields": [
-      {"id": "finding", "label": "Status code behind the rise", "kind": "string", "weight": 2},
+      {"id": "finding", "label": "Status code customers get", "kind": "string", "weight": 2},
       {"id": "scope", "label": "What Failed requests counts", "kind": "string", "weight": 1},
-      {"id": "conclusion", "label": "Explanation", "kind": "statement", "weight": 1, "mentions": ["finding", "server_errors"]},
+      {"id": "conclusion", "label": "Explanation", "kind": "statement", "weight": 1, "mentions": ["finding", "scope"]},
       {"id": "evidence", "label": "Evidence", "kind": "text", "scored": false}
     ]
   },

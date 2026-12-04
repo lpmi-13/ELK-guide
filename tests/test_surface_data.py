@@ -10,6 +10,7 @@ import math
 import sys
 import threading
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -62,7 +63,10 @@ class SurfaceDataTests(unittest.TestCase):
             documents, _streams, parameters = self.run_data("trace-error-propagation", seed)
             chain = parameters["incident"]
             edge = [document for document in documents if document["service"]["name"] == chain["edge"] and document.get("message") == "edge returned generic downstream failure" and document["processor"]["event"] == "transaction"]
-            self.assertEqual(len(edge), 34)
+            # The pack's 34 requests are for 10 minutes. An APM incident runs 20, at the same rate.
+            template = json.loads((ROOT / "learning/scenarios/trace-error-propagation/scenario.json").read_text())
+            self.assertEqual(len(edge), self.controller._signal_shape(self.controller.materialize(template, seed, run_id=f"run-{seed:012d}"))[2])
+            self.assertEqual(len(edge), round(34 * (1200 - 10) / (600 - 10)))
             by_parent = {}
             for document in documents:
                 if document["processor"]["event"] == "transaction" and document.get("parent"):
@@ -84,7 +88,8 @@ class SurfaceDataTests(unittest.TestCase):
 
     def test_a_failed_request_reports_its_http_result(self):
         documents, _streams, parameters = self.run_data("trace-error-propagation")
-        edge = next(document for document in documents if document["service"]["name"] == parameters["incident"]["edge"] and document["processor"]["event"] == "transaction")
+        edge = next(document for document in documents if document["service"]["name"] == parameters["incident"]["edge"] and document["processor"]["event"] == "transaction"
+                    and document["event"]["outcome"] == "failure")
         self.assertEqual(edge["transaction"]["result"], "HTTP 5xx")
 
     def test_host_metrics_are_system_module_samples_with_healthy_peers(self):
@@ -226,15 +231,22 @@ class SurfaceDataTests(unittest.TestCase):
                 documents, _streams, parameters = self.run_data(pack, seed)
                 manifest = self.controller.materialize(template, seed, run_id=f"run-{seed:012d}")
                 signal = manifest["scenario"]["provisioning"]["seeded_events"]["signal"]
+                # The group as APM opens on it (the last 15 minutes): the incident's requests. Its usual
+                # traffic ran before them (test_an_apm_incident_fills_the_opening_view_...).
+                view = timedelta(minutes=int(self.controller.APM_WINDOW.removeprefix("now-").removesuffix("m")))
+                anchor = datetime.fromisoformat(manifest["created_at"])
                 group = [document for document in documents if document.get("processor", {}).get("event") == "transaction"
-                         and document["service"]["name"] == signal["service"]["name"] and document["transaction"]["name"] == signal["transaction"]["name"]]
+                         and document["service"]["name"] == signal["service"]["name"] and document["transaction"]["name"] == signal["transaction"]["name"]
+                         and anchor - view <= datetime.fromisoformat(document["@timestamp"]) <= anchor]
                 durations = [document["transaction"]["duration"]["us"] for document in group]
                 low, high = min(durations), 2 * max(durations)
                 bucket = lambda value: int(99 * math.log(value / low) / math.log(high / low))
                 with self.subTest(pack=pack, seed=seed):
                     self.assertGreaterEqual(len(durations), 30)
-                    # The slowest request is over halfway across the chart (its last half holds only the 2x).
-                    self.assertGreaterEqual(bucket(max(durations)), 50)
+                    # The slowest request is about halfway across the chart or further (its last half holds
+                    # only the 2x). The incident runs 5 minutes longer than the view, so now and then its
+                    # slowest requests come before it, and the slowest in view sits just short of halfway.
+                    self.assertGreaterEqual(bucket(max(durations)), 45)
                     self.assertGreaterEqual(len({bucket(value) for value in durations}), 15)
                     if pack == "slow-dependency-trace":
                         self.assertGreater(low, 2_500_000)
@@ -416,6 +428,100 @@ class BackgroundRequestTests(unittest.TestCase):
                 self.assertFalse([document for document in background if self.controller._lookup_nested(document, "event.outcome") == "failure" and document["trace"]["id"] not in everyday])
                 self.assertFalse({self.controller._lookup_nested(document, "message") for document in background} & signal_messages)
 
+    def test_apm_runs_have_a_healthy_day_before_for_the_comparison(self):
+        # APM compares its window with the same window a day earlier (Comparison: Day before, on by
+        # default in 9.5.2). The incident's transaction group ran then too, at the incident's rate,
+        # every request a success in an ordinary time, and only in the APM streams.
+        from datetime import datetime, timedelta
+        for pack in ("slow-dependency-trace", "trace-log-correlation"):
+            template = json.loads((ROOT / "learning/scenarios" / pack / "scenario.json").read_text())
+            manifest = self.controller.materialize(template, 7, run_id="run-000000000007")
+            anchor = datetime.fromisoformat(manifest["created_at"])
+            profile = manifest["scenario"]["provisioning"]["seeded_events"]
+            signal = self.controller._substitute(profile["signal"], manifest)
+            yesterday = self.controller._day_before_requests(manifest)
+            group = [document for document in yesterday
+                     if (document["service"]["name"], document["transaction"]["name"]) == (signal["service"]["name"], signal["transaction"]["name"])]
+            with self.subTest(pack=pack):
+                self.assertTrue(group)
+                self.assertEqual({document["event"]["outcome"] for document in yesterday}, {"success"})
+                self.assertEqual({document["service"]["environment"] for document in yesterday}, {manifest["run_id"]})
+                self.assertLess(max(document["transaction"]["duration"]["us"] for document in group), 300_000)
+                # The day-before window of APM's opening view (now-15m) all through the run's first hour,
+                for minutes in (0, 30, 60):
+                    start = anchor + timedelta(minutes=minutes) - timedelta(days=1, minutes=15)
+                    window = [document for document in group if start <= datetime.fromisoformat(document["@timestamp"]) <= start + timedelta(minutes=15)]
+                    # at the incident's rate (its requests over its window), give or take one request.
+                    newest, oldest, count = self.controller._signal_shape(manifest)
+                    rate = count / ((oldest - newest) / 60)
+                    self.assertAlmostEqual(len(window), rate * 15, delta=rate + 1)
+                # and its own background too.
+                self.assertGreater(len(yesterday), len(group))
+        for pack in ("dashboard-drilldown-to-evidence", "active-alert-triage", "discover-time-window"):
+            template = json.loads((ROOT / "learning/scenarios" / pack / "scenario.json").read_text())
+            with self.subTest(pack=pack):
+                self.assertEqual(self.controller._day_before_requests(self.controller.materialize(template, 7, run_id="run-000000000007")), [])
+
+    def test_an_apm_incident_fills_the_opening_view_and_its_group_ran_normally_before_it(self):
+        # APM opens on the last 15 minutes, and the packs' cards say every request of the incident's
+        # transaction group there failed or was slow. So the incident reaches further back than that view,
+        # however late the learner opens it, and before it the group ran normally at the incident's rate.
+        from datetime import datetime, timedelta
+        view = timedelta(minutes=int(self.controller.APM_WINDOW.removeprefix("now-").removesuffix("m")))
+        for pack in ("slow-dependency-trace", "trace-log-correlation", "trace-error-propagation", "retry-amplification"):
+            template = json.loads((ROOT / "learning/scenarios" / pack / "scenario.json").read_text())
+            for seed in (3, 7):
+                manifest = self.controller.materialize(template, seed, run_id="run-000000000007")
+                anchor = datetime.fromisoformat(manifest["created_at"])
+                profile = manifest["scenario"]["provisioning"]["seeded_events"]
+                signal = self.controller._substitute(profile["signal"], manifest)
+                key = (signal["service"]["name"], signal["transaction"]["name"])
+
+                def group(documents):
+                    return [document for document in documents if document.get("processor", {}).get("event") == "transaction"
+                            and (document["service"]["name"], document.get("transaction", {}).get("name")) == key]
+
+                def moment(document):
+                    return datetime.fromisoformat(document["@timestamp"])
+
+                seeded = group(self.controller.generate_seeded_events(manifest))
+                incident = [document for document in seeded if document["message"] != "request completed"]
+                # The pack's hour carries the usual traffic since that hour began, the background the rest.
+                usual = [document for document in seeded if document["message"] == "request completed"] + group(self.controller._background_requests(manifest))
+                newest, oldest, count = self.controller._signal_shape(manifest)
+                rate = count / ((oldest - newest) / 60)
+                with self.subTest(pack=pack, seed=seed):
+                    self.assertGreater(timedelta(seconds=oldest), view + timedelta(minutes=3))
+                    self.assertTrue(usual)
+                    self.assertEqual({document["event"]["outcome"] for document in usual}, {"success"})
+                    self.assertEqual({document["message"] for document in usual}, {"request completed"})
+                    self.assertLess(max(document["transaction"]["duration"]["us"] for document in usual), 300_000)
+                    # None of the usual traffic is in the opening view, opened at once or minutes later,
+                    for delay in (0, 3, 10):
+                        end = anchor + timedelta(minutes=delay)
+                        self.assertFalse([document for document in usual if end - view <= moment(document) <= end])
+                    # it stops where the incident starts, and it runs at the incident's rate.
+                    self.assertLess(max(map(moment, usual)), min(map(moment, incident)))
+                    # The incident's first request is where its window starts, and the usual traffic hands
+                    # over to it within one of its requests' spacing,
+                    self.assertEqual(min(map(moment, incident)), anchor - timedelta(seconds=oldest))
+                    self.assertLess(min(map(moment, incident)) - max(map(moment, usual)), timedelta(seconds=60 / rate))
+                    # and the usual traffic runs on at that rate, through the pack's hour and before it.
+                    for later in (20, 60, 180):
+                        hour = [document for document in usual if anchor - timedelta(minutes=later + 60) <= moment(document) <= anchor - timedelta(minutes=later)]
+                        self.assertAlmostEqual(len(hour), rate * 60, delta=rate + 1)
+                    self.assertEqual({document["service"]["environment"] for document in usual}, {manifest["run_id"]})
+        for pack in ("dashboard-drilldown-to-evidence", "active-alert-triage", "discover-time-window"):
+            template = json.loads((ROOT / "learning/scenarios" / pack / "scenario.json").read_text())
+            manifest = self.controller.materialize(template, 7, run_id="run-000000000007")
+            signal = self.controller._substitute(manifest["scenario"]["provisioning"]["seeded_events"].get("signal", {}), manifest)
+            with self.subTest(pack=pack):
+                self.assertEqual(self.controller._signal_window(manifest)[1], int(manifest["scenario"]["provisioning"]["seeded_events"].get("signal_window_seconds", [10, 600])[1]))
+                self.assertFalse([document for document in self.controller._background_requests(manifest)
+                                  if document.get("transaction", {}).get("name") and document["transaction"]["name"] == (signal.get("transaction") or {}).get("name")
+                                  and document["message"] == "request completed" and document["service"]["name"] == (signal.get("service") or {}).get("name")
+                                  and (signal.get("transaction") or {}).get("name")])
+
     def test_the_incident_is_seeded_without_the_background_which_follows_on_its_own(self):
         import io
         import threading
@@ -442,6 +548,14 @@ class BackgroundRequestTests(unittest.TestCase):
             controller.seed_background(manifest, threading.Event())
             background = sum(1 for line in bodies[1][1].splitlines() if line.startswith('{"index"'))
             self.assertEqual(background, len(controller._background_requests(manifest)))
+            # An APM run's day before goes to its APM streams only (create lines), never the run's index.
+            apm = controller.materialize(json.loads((ROOT / "learning/scenarios/slow-dependency-trace/scenario.json").read_text()), 3, run_id="run-000000000003")
+            controller.seed_background(apm, threading.Event())
+            lines = bodies[-1][1].splitlines()
+            self.assertEqual(sum(1 for line in lines if line.startswith('{"index"')), len(controller._background_requests(apm)))
+            self.assertEqual(sum(1 for line in lines if line.startswith('{"create"')),
+                             len(controller._background_requests(apm)) + len(controller._day_before_requests(apm)))
+            bodies.pop()
             # Nobody waits for it, so it doesn't wait for Elasticsearch's refresh.
             self.assertNotIn("refresh", bodies[1][0])
             stopped = threading.Event()

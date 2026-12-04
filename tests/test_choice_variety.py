@@ -173,10 +173,12 @@ class ChoiceVarietyTests(unittest.TestCase):
             if command == "interact_with_panel_value":
                 state = PANELS[arguments["panel"]]
                 field = state["datasourceStates"]["formBased"]["layers"]["layer"]["columns"]["value"]["sourceField"]
-                counts = Counter(text(value_at(document, field)) for document in shown if matches(document, kql.kql_query(state["query"]["query"])))
-                self.assertSeveral(counts, where)
-                # The step picks the value with the most, which the copy says it is.
-                self.assertEqual(counts.most_common(1)[0][0], text(arguments["value"]), where)
+                in_panel = [document for document in shown if matches(document, kql.kql_query(state["query"]["query"]))]
+                self.assertSeveral(Counter(text(value_at(document, field)) for document in in_panel), where)
+                # The step picks the value with the most failures, which the copy says it is (a panel can
+                # count successes too: the panel pack's Requests by status code has every 200 in it).
+                failures = Counter(text(value_at(document, field)) for document in in_panel if value_at(document, "event.outcome") == "failure")
+                self.assertEqual(failures.most_common(1)[0][0], text(arguments["value"]), where)
             elif command in {"filter_top_value", "set_filter_inclusion", "add_filter"}:
                 field = arguments["field"]
                 self.assertSeveral({text(value_at(document, field)) for document in narrowed(skip=field) if value_at(document, field) is not None}, where)
@@ -243,7 +245,8 @@ class ChoiceVarietyTests(unittest.TestCase):
                     for late in (0, 15, 30, 60):
                         with self.subTest(pack=pack, seed=seed, start=start.isoformat(), late=late):
                             counts = Counter(text(value_at(document, field)) for document in documents
-                                             if start <= moment(document) <= end + timedelta(minutes=late) and matches(document, panel_query))
+                                             if start <= moment(document) <= end + timedelta(minutes=late) and matches(document, panel_query)
+                                             and value_at(document, "event.outcome") == "failure")
                             (top, most), (_, next_most) = counts.most_common(2)
                             self.assertEqual(top, text(arguments["value"]))
                             self.assertGreater(most, next_most)

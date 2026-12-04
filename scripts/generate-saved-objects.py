@@ -91,11 +91,13 @@ PANELS = [
     breakdown("failures-by-region", "Failures by region", "Failed requests, split by the cloud region that served them.", "event.outcome:failure", "cloud.region.keyword", "Region", count("Failed requests")),
     breakdown("latency-by-throughput", "Latency by throughput level", "Average request duration at each sustained request rate (requests/second).", "throughput.requests_per_second:*",
               "throughput.requests_per_second", "Requests/second", average("event.duration", "Average duration"), data_type="number"),
-    # The trap panel (dashboard-panel-inspection, and the quest's client-overload incident): its title
-    # reads like an outage, but its query counts every status code from 400 up, client errors included.
-    timeline("failed-requests-over-time", "Failed requests", "Failed requests, over time.", "http.response.status_code >= 400", {"metric": count("Failed requests")}),
-    breakdown("failed-requests-by-status", "Failed requests by status code", "Failed requests, split by the status code they returned.", "http.response.status_code >= 400",
-              "http.response.status_code", "Status code", count("Failed requests"), data_type="number"),
+    # The quiet panel (dashboard-panel-inspection): its title promises every failed request, but its
+    # query keeps only status codes from 500 up, so requests the server turned away (400 to 499) never
+    # show. Neither its title nor its description says so: Inspect, which shows its request, is where a
+    # learner finds out. Keep both free of any status range.
+    timeline("failed-requests-over-time", "Failed requests", "Failed requests, over time.", "http.response.status_code >= 500", {"metric": count("Failed requests")}),
+    breakdown("requests-by-status", "Requests by status code", "Requests, split by the status code they returned.", "http.response.status_code:*",
+              "http.response.status_code", "Status code", count("Requests"), data_type="number"),
 ]
 
 # Each dashboard pack opens its own dashboard (its scenario's starting_view.saved_object), and the panel
@@ -107,8 +109,8 @@ DASHBOARDS = [
      ["failures-by-region", "failures-by-service", "requests-over-time", "error-rate-over-time", "request-duration-percentiles", "common-error-types"]),
     ("checkout-capacity-overview", "Checkout capacity overview", "Request rate, latency and errors for capacity reviews.",
      ["latency-by-throughput", "request-duration-percentiles", "requests-over-time", "error-rate-over-time", "slowest-endpoints", "failures-by-service"]),
-    ("service-health-overview", "Service health overview", "Failed requests and server errors, as two teams chart them.",
-     ["failed-requests-over-time", "error-rate-over-time", "failed-requests-by-status", "requests-over-time"]),
+    ("service-health-overview", "Service health overview", "Request health for the services customers use.",
+     ["failed-requests-over-time", "requests-by-status", "requests-over-time", "request-duration-percentiles"]),
 ]
 
 

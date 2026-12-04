@@ -73,10 +73,14 @@ function trackKibanaSearches() {
 }
 
 // Seed the same local preferences as each Discover callout's Dismiss action
-// before the Kibana application starts, so the prompts never flash into view.
+// before the Kibana application starts, so the prompts never flash into view. The lab sets no
+// server.publicBaseUrl (see docker-compose.yml), and off localhost Kibana then warns "Configuration
+// recommended" in a toast on every page until this key is 'true' (verified 9.5.2, core's
+// public_base_url.js).
 for (const key of [
   'discover:docExplorerCalloutClosed',
   'discover:docExplorerUpdateCalloutClosed',
+  'core.warnings.publicBaseUrlMissingDismissed',
 ]) {
   localStorage.setItem(key, JSON.stringify(true));
 }

@@ -62,7 +62,10 @@ services:
     image: docker.elastic.co/kibana/kibana:${STACK_VERSION:-9.5.2}
     environment:
       ELASTICSEARCH_HOSTS: http://elasticsearch:9200
-      SERVER_PUBLICBASEURL: http://localhost:5601
+      # server.publicBaseUrl stays unset: the lab is reached at localhost here and at a per-session host on
+      # iximiuz, so no fixed base is right. Unset, Kibana writes its links (an alert's View in Discover,
+      # kibana.alert.url) as paths, /s/<space>/app/r?..., which open on whatever origin the learner uses.
+      # Set to http://localhost:5601, they sent iximiuz learners to their own machine.
       XPACK_SECURITY_ENABLED: "false"
       XPACK_SECURITY_SHOWINSECURECLUSTERWARNING: "false"
       XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: incident-lab-only-encryption-key-9-5-2

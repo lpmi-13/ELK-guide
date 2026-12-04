@@ -113,6 +113,8 @@ export interface EvidenceFocus {
   primary_field?: string;
   value?: string | number;
   text?: string;
+  /** 'request_line': ring the lines below text too, down to the first holding through. */
+  through?: string;
   metric?: string;
   open?: boolean;
   panels?: string[];

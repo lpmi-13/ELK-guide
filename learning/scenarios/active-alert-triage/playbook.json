@@ -25,17 +25,17 @@
       "reasoning": "The page reported failing customer requests and named the rule behind them. The table also lists alerts from rules that watch internal work. Those don't answer this page.",
       "evidence": "The alert's details show its rule, its status and its reason.",
       "demonstration": {
-        "narration": "The page named the rule ${var.alert}, for failing customer ${param.incident.objects}. ${param.routine.firing.name} and ${param.routine.recovered.name} are named for internal work, so I'll open ${var.alert}.",
-        "reasoning": "Only ${var.alert} matches what the page reported. ${param.routine.firing.name} is still active and ${param.routine.recovered.name} has recovered, but both watch internal work, not customers.",
-        "evidence": "The highlighted title and status show this is ${var.alert}, and that it is still active. Its Reason says what crossed the threshold. Status alone doesn't yet prove that customers are affected."
+        "narration": "The page named the rule “${var.alert}”, for failing customer ${param.incident.objects}. “${param.routine.firing.name}” and “${param.routine.recovered.name}” are named for internal work, so I'll open “${var.alert}”.",
+        "reasoning": "Only “${var.alert}” matches what the page reported. “${param.routine.firing.name}” is still active and “${param.routine.recovered.name}” has recovered, but both watch internal work, not customers.",
+        "evidence": "The highlighted title and status show this is “${var.alert}”, and that it is still active. Its Reason says what crossed the threshold. Status alone doesn't yet prove that customers are affected."
       },
       "hints": [
         "Start from the alert the page named. Its rule is named for what customers are seeing.",
         "In the Alerts table, the Rule name column names each alert's rule. The icon at the start of a row opens that alert.",
-        "Open ${var.alert}. Show me can do it for you."
+        "Open “${var.alert}”. Show me can do it for you."
       ],
       "drifts": [
-        {"action": ["alert_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened ${action.value}, a different rule's alert. The page reported failing customer requests, and named ${var.alert}."}
+        {"action": ["alert_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened “${action.value}”, a different rule's alert. The page reported failing customer requests, and named “${var.alert}”."}
       ]
     },
     "isolate": {
@@ -51,14 +51,14 @@
       ],
       "demonstration": {
         "narration": "I'll open Alert details to read its status and Reason. They show whether the condition still holds, and what crossed the threshold.",
-        "reasoning": "The table showed that a rule can fire and then recover, as ${param.routine.recovered.name} did. So I'll read this alert's current status and Reason before deciding what it means.",
+        "reasoning": "The table showed that a rule can fire and then recover, as “${param.routine.recovered.name}” did. So I'll read this alert's current status and Reason before deciding what it means.",
         "evidence": "The status is still Active, and the highlighted Reason gives the count that crossed the threshold. The events behind it still have to show the impact."
       },
       "accepts": [
         {"action": ["alert_reason_inspected", "alert_history_inspected"], "validators": [{"kind": "selected_value", "value": "${var.alert}"}, {"kind": "result_assertion", "assertion": "signal"}]}
       ],
       "drifts": [
-        {"action": ["alert_reason_inspected", "alert_history_inspected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened the details of ${action.value}, a different rule's alert. Read the status and Reason of ${var.alert}, the alert the page named."}
+        {"action": ["alert_reason_inspected", "alert_history_inspected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "You opened the details of “${action.value}”, a different rule's alert. Read the status and Reason of “${var.alert}”, the alert the page named."}
       ]
     },
     "inspect": {
@@ -83,7 +83,7 @@
         {"action": ["alert_source_opened"], "validators": [{"kind": "selected_value", "value": "${var.alert}"}, {"kind": "result_assertion", "assertion": "corroboration"}]}
       ],
       "drifts": [
-        {"action": ["alert_source_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "These are the events behind ${action.value}, a different rule's alert. Open the events behind ${var.alert}, the alert the page named."}
+        {"action": ["alert_source_opened"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.alert}"}], "note": "These are the events behind “${action.value}”, a different rule's alert. Open the events behind “${var.alert}”, the alert the page named."}
       ]
     }
   }

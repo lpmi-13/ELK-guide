@@ -805,7 +805,10 @@ class KibanaAdapter {
     if (focus.kind === 'panel_filter') {
       const panel = title => () => [...document.querySelectorAll("[data-test-subj='dashboardPanel']")]
         .find(node => node.querySelector("[data-test-subj='embeddablePanelTitle']")?.textContent?.trim() === title) || null;
-      return [() => this.findFilterPill(null, focus.value), ...(focus.panels || []).filter(Boolean).map(panel)];
+      // A goal card that names a panel before anything is filtered (goal_focus) rings the panel alone:
+      // with no value, findFilterPill would ring whichever pill happens to be there.
+      const pill = focus.value == null || focus.value === '' ? [] : [() => this.findFilterPill(null, focus.value)];
+      return [...pill, ...(focus.panels || []).filter(Boolean).map(panel)];
     }
     if (focus.kind === 'span_details') return this.spanDetailsEvidence(signal);
     if (focus.kind === 'entity') return [await this.entityEvidence(focus, signal)];
@@ -814,7 +817,7 @@ class KibanaAdapter {
       return [registered('kibana.metric_selector'), () => this.namedCandidate('kibana.infrastructure_entity', focus.value)];
     }
     if (focus.kind === 'alert_summary') return this.alertSummaryEvidence(focus, signal);
-    if (focus.kind === 'request_line') return this.requestLineEvidence(focus.text, signal);
+    if (focus.kind === 'request_line') return this.requestLineEvidence(focus.text, signal, focus.through);
     if (focus.kind === 'table_row') return [await this.tableRowEvidence(focus, signal)];
     // A boolean check that should find nothing: the query that asked and Discover's "No results".
     if (focus.kind === 'no_results') {
@@ -905,7 +908,9 @@ class KibanaAdapter {
     return find;
   }
 
-  async requestLineEvidence(text, signal) {
+  // The inspector request's line holding text and, with through, the lines below it down to the first
+  // holding through (at most three more), so a range's field and its bound are ringed together.
+  async requestLineEvidence(text, signal, through = null) {
     const viewer = "[data-test-subj='inspectorRequestCodeViewerContainer']";
     const line = () => [...document.querySelectorAll(`${viewer} .view-line`)].find(node => node.textContent.includes(text)) || null;
     const deadline = Date.now() + 8000;
@@ -923,7 +928,18 @@ class KibanaAdapter {
       wheel();
       await this.wait(100, signal);
     }
-    return [line];
+    if (!through) return [line];
+    // Monaco reuses its line nodes, so their order in the document isn't the order on screen: sort by top.
+    const below = () => {
+      const start = line();
+      if (!start || start.textContent.includes(through)) return [];
+      const lines = [...document.querySelectorAll(`${viewer} .view-line`)]
+        .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      const after = lines.slice(lines.indexOf(start) + 1, lines.indexOf(start) + 4);
+      const end = after.findIndex(node => node.textContent.includes(through));
+      return end < 0 ? [] : after.slice(0, end + 1);
+    };
+    return [line, ...[0, 1, 2].map(index => () => below()[index] || null)];
   }
 
   // APM's span details flyout (verified 9.5.2) has no test subjects on its summary: a labelled Name and

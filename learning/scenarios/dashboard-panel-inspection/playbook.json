@@ -2,19 +2,19 @@
   "schema_version": 2,
   "id": "dashboard-panel-inspection-playbook",
   "extends": "dashboard.json",
-  "variables": {"title": "Panel inspection", "field": "http.response.status_code", "field_label": "status code", "value": "${param.incident.status}", "panel": "Failed requests by status code", "headline_panel": "Failed requests", "server_panel": "5xx events over time"},
+  "variables": {"title": "Panel inspection", "field": "http.response.status_code", "field_label": "status code", "value": "${param.incident.status}", "panel": "Requests by status code", "headline_panel": "Failed requests"},
   "overrides": {"demonstration_summary": {
     "title": "Panel inspection complete",
     "checks": [
       {"title": "Time range", "detail": "We started the dashboard's window just before the report."},
-      {"title": "The status code", "detail": "We started from the failures and selected the status code they returned most."},
-      {"title": "How the panel counts", "detail": "We inspected the request of the panel that counted them, and saw which status codes it counts."}
+      {"title": "The status code", "detail": "We started from what customers got and selected the failing code they got most."},
+      {"title": "How the panel counts", "detail": "We inspected the request behind the panel that looked normal, and saw which status codes it counts."}
     ],
     "answer": {
       "finding": "${truth.finding}",
       "scope": "${truth.scope}",
       "conclusion": "${truth.conclusion}",
-      "evidence": "Failed requests counts ${truth.scope}, and the failures in the window returned ${truth.finding} more than any other code."
+      "evidence": "Customers got ${truth.finding} more often than any other failing code, and the request behind Failed requests keeps only ${truth.scope}."
     }
   }},
   "goal_overrides": {
@@ -22,7 +22,7 @@
       "demonstration": {
         "narration": "The problem was noticed at ${incident.noticed_clock}. I'll start the dashboard's window at ${incident.window_start_clock}, the five-minute mark before it. Every panel then covers that moment, without older traffic.",
         "reasoning": "",
-        "evidence": "Every panel now starts at ${incident.window_start_clock}, so the report at ${incident.noticed_clock} is in view. Next, find which status codes the failures returned."
+        "evidence": "Every panel now starts at ${incident.window_start_clock}, so the report at ${incident.noticed_clock} is in view. Next, find which status codes customers got."
       },
       "drifts": [
         {"action": ["filter_added", "panel_value_selected", "dashboard_control_changed"], "validators": [], "note": "You filtered the dashboard before setting its time window. This step is about choosing when to look."}
@@ -34,41 +34,43 @@
       ]
     },
     "isolate": {
-      "title": "Select the status code of the failures",
-      "narration": "Start from the failures. Find the panel that splits failed requests by status code, and click the code they returned most, so every panel filters to it.",
-      "reasoning": "A status code says which side a failure is on. Codes from 500 up are server errors. Codes from 400 to 499 mean the server turned the request away.",
+      "title": "Select the status code customers got",
+      "narration": "Start from what customers got. Find the panel that splits requests by status code, and click the failing code customers got most, so every panel filters to it.",
+      "reasoning": "Customers say they are being turned away, and a status code is what the service answered them. So the status code is the first split to read.",
       "evidence": "Every panel now shows only the selected status code.",
       "demonstration": {
-        "narration": "I'll start from the failures. Failed requests by status code splits them by the code each request returned. I'll click the code they returned most, so every panel filters to it.",
-        "reasoning": "A status code says which side a failure is on. Codes from 500 up are server errors, and codes from 400 to 499 mean the server turned the request away. So the status code is the first split to read.",
-        "evidence": "Failed requests in this window returned ${var.value} more than any other code. With every panel filtered to it, ${var.headline_panel} still shows these failures, while ${var.server_panel} shows nothing.",
-        "evidence_focus": {"kind": "panel_filter", "value": "${var.value}", "panels": ["${var.headline_panel}", "${var.server_panel}"]}
+        "narration": "I'll start from what customers got. Requests by status code splits every request by the code it returned. I'll click the failing code customers got most, so every panel filters to it.",
+        "reasoning": "Customers say they are being turned away, and a status code is what the service answered them. So the status code is the first split to read. Clicking it in the chart filters every panel, without editing the dashboard.",
+        "evidence": "Customers got ${var.value} more often than any other failing code. With every panel filtered to it, ${var.headline_panel} shows none of these requests. Next, find out what that panel counts.",
+        "evidence_focus": {"kind": "panel_filter", "value": "${var.value}", "panels": ["${var.headline_panel}", "${var.panel}"]},
+        "goal_focus": {"kind": "panel_filter", "panels": ["${var.panel}"]}
       },
       "drifts": [
-        {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check which status code the failures in the window returned most."},
-        {"action": ["panel_value_selected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.value}"}], "note": "You selected ${action.value}. Check which status code the failures in the window returned most."}
+        {"action": ["filter_added", "filter_changed"], "validators": [{"kind": "filter_field", "field": "${var.field}"}, {"kind": "value_not", "value": "${var.value}"}], "note": "You filtered to ${action.value}. Check which failing code customers got most."},
+        {"action": ["panel_value_selected"], "validators": [{"kind": "detail_not", "field": "value", "value": "${var.value}"}], "note": "You selected ${action.value}. Check which failing code customers got most."}
       ],
       "hints": [
-        "Start from the failures, and find the panel that splits them by status code.",
-        "Click a code's bar, or open its legend entry's menu and choose Filter for. Every panel then filters to it.",
+        "Start from what customers got, and find the panel that splits requests by status code.",
+        "Codes from 400 up are failures. Click a code's bar, or open its legend entry's menu and choose Filter for. Every panel then filters to it.",
         "Select ${var.value}. Show me can point it out."
       ]
     },
     "inspect": {
       "title": "Read how the panel counts",
       "concept": "A panel's title says what it means to count. Its request, in Inspect, says what it really counts.",
-      "narration": "The two panels disagree about the same requests. Open Inspect on the panel that still shows the failures, and read its request to see which status codes it counts.",
-      "reasoning": "Two panels can disagree because they count different things. The request behind a panel shows exactly which documents it counts.",
+      "narration": "Failed requests shows none of the requests customers got. Open Inspect on that panel, and read its request to see which status codes it counts.",
+      "reasoning": "A panel can leave out requests its title seems to promise. The request behind it shows exactly which documents it counts.",
       "evidence": "The panel's request shows which status codes it counts.",
       "demonstration": {
         "narration": "I'll open Inspect on ${var.headline_panel} and read its request, to see which status codes it counts.",
-        "reasoning": "It's easy to misread a chart if you don't know its filters. Inspect, in the panel's menu, shows the request behind the number.",
-        "evidence": "The highlighted line is why. ${var.headline_panel} keeps every status code from 400 up, while ${var.server_panel} keeps only codes from 500 up. ${truth.conclusion}",
-        "evidence_focus": {"kind": "request_line", "text": "http.response.status_code"}
+        "reasoning": "A panel's title says what it means to count, not how. Inspect, in the panel's menu, shows the request behind the number.",
+        "evidence": "The highlighted range keeps only status codes of 500 or more. A code from 400 to 499, where the server turns a request away, is never counted. ${truth.conclusion}",
+        "evidence_focus": {"kind": "request_line", "text": "http.response.status_code", "through": "500"},
+        "goal_focus": {"kind": "panel_filter", "panels": ["${var.headline_panel}"]}
       },
       "reference_action": {"command": "inspect_panel", "target": "kibana.panel_menu", "arguments": {"panel": "${var.headline_panel}", "earned_filter": {"field": "${var.field}", "value": "${var.value}"}}},
       "hints": [
-        "Two panels can disagree because they count different things.",
+        "A panel's title doesn't always say what it counts.",
         "Hover a panel, open its menu and choose Inspect. Its Requests view shows the query behind the number.",
         "Inspect the request of ${var.headline_panel}. Show me can open it."
       ]

@@ -51,6 +51,10 @@ METRIC_TAIL_INTERVAL_SECONDS = 30
 # traffic (see _background_requests): back into the hours before it, and on after the run is provisioned,
 # so a learner who comes back to an investigation hours later still sees traffic arriving.
 BACKGROUND_SECONDS = int(os.getenv("BACKGROUND_SECONDS", str(6 * 3600)))
+# APM compares its window with the same window a day earlier (see _day_before_requests), so an APM run's
+# background also runs a day back: from this far before the run's creation (a day earlier) on.
+DAY_SECONDS = 24 * 3600
+DAY_BEFORE_LEAD_SECONDS = int(os.getenv("DAY_BEFORE_LEAD_SECONDS", "3600"))
 LAB_ILM_POLICY = "lab-retention"
 LAB_INDEX_TEMPLATE = "lab-lifecycle"
 LAB_INDEX_PATTERNS = ["microservices-*", "tutorial-*", "scenario-*", "lab-*"]
@@ -517,6 +521,32 @@ def _substitute(value, manifest):
 
 # APM opens on the last 15 minutes, where a run's requests are (learning-service/server.py, APM_WINDOW).
 APM_WINDOW = "now-15m"
+# An APM incident reaches 20 minutes back (seconds before the run's creation, newest first), so the whole
+# of that opening view is the incident: every request of its transaction group there failed, or was slow,
+# as the packs' cards say. Before it, the group ran normally (_group_requests), as it did the day before.
+APM_SIGNAL_WINDOW_SECONDS = (10, 20 * 60)
+
+
+def _signal_window(manifest):
+    """When a run's incident requests are (seconds before its creation, newest first): the pack's own
+    ``signal_window_seconds``, else the last 10 minutes, or APM_SIGNAL_WINDOW_SECONDS for an APM run."""
+    return _signal_shape(manifest)[:2]
+
+
+def _signal_shape(manifest):
+    """The incident's window (as _signal_window) and how many requests it has. A pack's `signal_count` is
+    for the 10 minutes it is authored over, so an APM run's longer window has as many more, at the same
+    rate: its opening view holds as many incident requests as before."""
+    profile = manifest["scenario"].get("provisioning", {}).get("seeded_events", {})
+    application = manifest["scenario"].get("starting_view", {}).get("app")
+    count = int(profile.get("signal_count", 36))
+    if "signal_window_seconds" in profile:
+        newest, oldest = (int(value) for value in profile["signal_window_seconds"])
+        return newest, oldest, count
+    if application != "apm":
+        return 10, 600, count
+    newest, oldest = APM_SIGNAL_WINDOW_SECONDS
+    return newest, oldest, round(count * (oldest - newest) / (600 - 10))
 
 
 def starting_url(manifest):
@@ -1112,7 +1142,7 @@ def generate_seeded_events(manifest):
     profile = manifest["scenario"].get("provisioning", {}).get("seeded_events", {})
     generator = random.Random(manifest["seed"])
     now = _seed_anchor(manifest)
-    signal_count = int(profile.get("signal_count", 36))
+    newest, oldest, signal_count = _signal_shape(manifest)
     noise_count = int(profile.get("noise_count", 72))
     signal = _substitute(profile.get("signal", {}), manifest)
     # `signal_cycle` (and a companion's `cycle`) is a list of overlays taken in turn, one per event, so a
@@ -1144,14 +1174,19 @@ def generate_seeded_events(manifest):
             _healthy_baseline(prepared, generator)
         documents.append(prepared)
     documents.extend(document for offset, document in _everyday_failures(manifest) if _in_seeded_hour(offset))
+    if application == "apm":
+        # Before the incident, its transaction group ran normally, through the rest of the hour (the
+        # background carries it further back). Its own generator leaves every other draw as it was.
+        documents.extend(_group_requests(manifest, random.Random(f"{manifest['seed']}:group-hour"), "group-hour", oldest, 3600 - oldest))
     representative_trace =hashlib.md5(f"{manifest['run_id']}:representative".encode()).hexdigest()
-    # By default the incident runs right up to now. A pack can bound it instead (seconds before now,
-    # newest first) so the histogram shows normal traffic both before and after the incident.
-    newest, oldest = (int(value) for value in profile.get("signal_window_seconds", (10, 600)))
+    # By default the incident runs right up to now (newest, oldest: _signal_shape). A pack can bound it
+    # instead (seconds before now, newest first) so the histogram shows normal traffic both before and
+    # after the incident.
     # `signal_starts_at_oldest` puts the last one exactly at the oldest bound, so the incident's first
     # failure is a known moment (the pack's `timing.first`) that its briefing can come after. The draw
     # is still taken, so every other value stays as it was.
-    starts_at_oldest = bool(profile.get("signal_starts_at_oldest"))
+    # An APM incident always does: its transaction group's usual traffic runs up to that moment (_group_requests).
+    starts_at_oldest = bool(profile.get("signal_starts_at_oldest")) or application == "apm"
     signal_documents = []
     # Each APM request runs at its own pace around the pack's durations (_request_paces), its calls too.
     request_paces = _request_paces(manifest, signal_count) if application == "apm" else [1] * signal_count
@@ -1217,7 +1252,9 @@ def _background_requests(manifest):
     later ones are future-dated: Discover's searches end at now, so each appears when its time comes.
     None of them carries the incident's signal or companions, and the hour the coach works in is the
     pack's own, so the incident and every step's evidence stay as they were. A pack's everyday failures
-    (_everyday_failures) reach just as far. Metrics packs keep their own tail (_metric_tail).
+    (_everyday_failures) reach just as far. Metrics packs keep their own tail (_metric_tail). An APM run's
+    incident transaction group also ran normally before the incident (_group_requests): through the rest
+    of the pack's hour (generate_seeded_events), and here, as far back as the background.
     """
     application = manifest["scenario"].get("starting_view", {}).get("app")
     if application == "metrics" or BACKGROUND_SECONDS <= 0:
@@ -1242,10 +1279,24 @@ def _background_requests(manifest):
     # Seconds before the anchor: the hours before the pack's hour, then on from its newest request.
     before = [oldest + interval * (step + 0.5) for step in range(int(BACKGROUND_SECONDS / interval))]
     after = [newest - interval * (step + 0.5) for step in range(int((BACKGROUND_SECONDS + newest) / interval))]
+    requests = _background_events(manifest, before + after, interval, generator, "background",
+                                  noise_endpoints, noise_cycles, distractors, lead)
+    requests.extend(document for offset, document in _everyday_failures(manifest) if not _in_seeded_hour(offset))
+    if application == "apm":
+        # The incident's transaction group ran normally before the pack's hour too (see generate_seeded_events).
+        requests.extend(_group_requests(manifest, random.Random(f"{manifest['seed']}:group"), "group", 3600, BACKGROUND_SECONDS))
+    return requests
+
+
+def _background_events(manifest, offsets, interval, generator, salt, noise_endpoints, noise_cycles, distractors, lead):
+    """One background request per offset (seconds before the run was created), each moved up to a third
+    of ``interval`` either way: the pack's endpoints, field cycles and occasional distractor lines."""
+    application = manifest["scenario"].get("starting_view", {}).get("app")
+    anchor = _seed_anchor(manifest)
     requests = []
-    for sequence, offset in enumerate(before + after):
+    for sequence, offset in enumerate(offsets):
         timestamp = anchor - timedelta(seconds=offset + generator.uniform(-interval / 3, interval / 3))
-        trace_id = hashlib.md5(f"{manifest['run_id']}:background:{sequence}".encode()).hexdigest()
+        trace_id = hashlib.md5(f"{manifest['run_id']}:{salt}:{sequence}".encode()).hexdigest()
         event = _event_template(manifest, timestamp, trace_id, sequence)
         endpoint = lead if lead and generator.random() < float(lead.get("share", 0)) else generator.choice(noise_endpoints)
         event = _deep_merge(event, {"service": {"name": endpoint["service"]}, "http": {"request": {"method": endpoint["method"]}}, "url": {"path": endpoint["path"]}, "message": generator.choice(["request completed", "cache refreshed", "token accepted", "background reconciliation completed"])})
@@ -1255,7 +1306,76 @@ def _background_requests(manifest):
         prepared = _prepare_application_event(event, application)
         _apply_realism(prepared, generator)
         requests.append(prepared)
-    requests.extend(document for offset, document in _everyday_failures(manifest) if not _in_seeded_hour(offset))
+    return requests
+
+
+def _day_before_requests(manifest):
+    """An APM run's traffic at the same time the day before, healthy, for APM's comparison.
+
+    APM's charts compare the window with the same window a day earlier (Comparison: Day before, on by
+    default, verified 9.5.2), and a run's data only reaches BACKGROUND_SECONDS back, so the comparison
+    drew nothing. These are the pack's background requests and its incident's own transaction group
+    (service, transaction, route, at the incident's rate) one day earlier, from DAY_BEFORE_LEAD_SECONDS
+    before the run's creation to BACKGROUND_SECONDS after it: every request succeeds in an ordinary
+    time, so yesterday reads as the healthy baseline the incident departs from. They go to the APM data
+    streams only, never the run's own index, so no evidence count or Discover view changes.
+    """
+    application = manifest["scenario"].get("starting_view", {}).get("app")
+    if application != "apm" or DAY_BEFORE_LEAD_SECONDS <= 0:
+        return []
+    profile = manifest["scenario"].get("provisioning", {}).get("seeded_events", {})
+    span = DAY_BEFORE_LEAD_SECONDS + max(BACKGROUND_SECONDS, 0)
+    # Seconds before the run's creation, the latest first: from a day less BACKGROUND_SECONDS back to a
+    # day and DAY_BEFORE_LEAD_SECONDS back.
+    latest = DAY_SECONDS - max(BACKGROUND_SECONDS, 0)
+    generator = random.Random(f"{manifest['seed']}:day-before")
+    requests = []
+
+    noise_count = int(profile.get("noise_count", 72))
+    if noise_count > 0:
+        interval = 3510 / noise_count
+        noise_cycles = _substitute(_cycles(profile, "noise_cycle", "noise_cycles"), manifest)
+        excluded_services = set(_substitute(profile.get("noise_exclude_services", []), manifest))
+        noise_endpoints = [endpoint for endpoint in _NOISE_ENDPOINTS if endpoint["service"] not in excluded_services] or _NOISE_ENDPOINTS
+        offsets = [latest + interval * (step + 0.5) for step in range(int(span / interval))]
+        requests.extend(_background_events(manifest, offsets, interval, generator, "day-before", noise_endpoints, noise_cycles, [], None))
+
+    # The incident's transaction group as it ran the day before.
+    requests.extend(_group_requests(manifest, generator, "day-before-group", latest, span))
+    return requests
+
+
+def _group_requests(manifest, generator, salt, latest, span):
+    """The incident's transaction group running normally: its service, transaction, method and route, at
+    the incident's rate (its requests over its window), each request a success in an ordinary time. From
+    ``latest`` seconds before the run's creation back ``span`` seconds more. The message is the ordinary
+    "request completed", so no count of the incident's own requests changes."""
+    profile = manifest["scenario"].get("provisioning", {}).get("seeded_events", {})
+    application = manifest["scenario"].get("starting_view", {}).get("app")
+    signal = _substitute(profile.get("signal", {}), manifest)
+    service, name = _lookup_nested(signal, "service.name"), _lookup_nested(signal, "transaction.name")
+    if not service or not name or span <= 0:
+        return []
+    # A transaction is named for its method and route ("POST /checkout"); the signal may give only that name.
+    named = re.match(r"^([A-Z]+) (/\S*)$", name)
+    method = _lookup_nested(signal, "http.request.method") or (named.group(1) if named else None)
+    path = _lookup_nested(signal, "url.path") or (named.group(2) if named else None)
+    group = {"service": {"name": service}, "transaction": {"name": name}}
+    if path:
+        group["url"] = {"path": path}
+    if method:
+        group["http"] = {"request": {"method": method}}
+    newest, oldest, count = _signal_shape(manifest)
+    interval = max(1.0, (oldest - newest) / max(1, count))
+    anchor = _seed_anchor(manifest)
+    requests = []
+    for sequence in range(int(span / interval)):
+        offset = latest + interval * (sequence + 0.5) + generator.uniform(-interval / 3, interval / 3)
+        trace_id = hashlib.md5(f"{manifest['run_id']}:{salt}:{sequence}".encode()).hexdigest()
+        event = _deep_merge(_event_template(manifest, anchor - timedelta(seconds=offset), trace_id, sequence), group)
+        prepared = _prepare_application_event(event, application)
+        _apply_realism(prepared, generator)
+        requests.append(prepared)
     return requests
 
 
@@ -1273,7 +1393,9 @@ def seed_background(manifest, stop):
         return
     try:
         documents = _background_requests(manifest)
-        if not documents:
+        # The day before (APM's comparison) goes to the application's streams only.
+        yesterday = _day_before_requests(manifest)
+        if not documents and not yesterday:
             return
         index = f"lab-{run_id}"
         application = manifest["scenario"].get("starting_view", {}).get("app")
@@ -1281,6 +1403,7 @@ def seed_background(manifest, stop):
         for document in documents:
             lines.append(json.dumps({"index": {"_index": index}}))
             lines.append(json.dumps(document, separators=(",", ":")))
+        for document in documents + yesterday:
             application_index, application_document = _application_document(document, application, manifest)
             if application_index:
                 data_streams.add(application_index)
@@ -1296,7 +1419,7 @@ def seed_background(manifest, stop):
         with urlopen(request, timeout=60) as response:
             result = json.loads(response.read())
         failed = sum(1 for item in result.get("items", []) if any(operation.get("error") for operation in item.values()))
-        emit("background requests seeded", "WARN" if failed else "INFO", run_id, action="background_seeded", documents=len(documents), failed=failed)
+        emit("background requests seeded", "WARN" if failed else "INFO", run_id, action="background_seeded", documents=len(documents), day_before=len(yesterday), failed=failed)
     except (OSError, URLError, ValueError) as error:
         emit("background requests not seeded", "WARN", run_id, action="background_seeded", error={"type": type(error).__name__, "message": str(error)})
 

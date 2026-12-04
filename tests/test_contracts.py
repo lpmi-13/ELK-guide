@@ -354,7 +354,10 @@ class ContractTests(unittest.TestCase):
 
     def test_kibana_first_run_prompts_are_suppressed(self):
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-        self.assertIn("SERVER_PUBLICBASEURL: http://localhost:5601", compose)
+        # No fixed public base URL: Kibana then writes alert links as paths, which open on any origin
+        # (a localhost base sent iximiuz learners to their own machine), and its missing-base toast is
+        # dismissed ahead of time below.
+        self.assertNotIn("SERVER_PUBLICBASEURL:", compose)
         self.assertIn('XPACK_SECURITY_SHOWINSECURECLUSTERWARNING: "false"', compose)
 
         gateway = (ROOT / "kibana-gateway/nginx.conf").read_text(encoding="utf-8")
@@ -365,6 +368,7 @@ class ContractTests(unittest.TestCase):
         for key in (
             "discover:docExplorerCalloutClosed",
             "discover:docExplorerUpdateCalloutClosed",
+            "core.warnings.publicBaseUrlMissingDismissed",
         ):
             self.assertIn(key, bootstrap)
             self.assertIn(key, recorder)

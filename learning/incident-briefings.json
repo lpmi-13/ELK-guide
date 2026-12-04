@@ -222,13 +222,13 @@
       "environment": "Production · service health dashboard",
       "observed_minutes_ago": [4, 5],
       "channels": ["support", "incident", "monitoring"],
-      "headline": "Two dashboard panels disagree about ${param.incident.service}",
-      "summary": "On the service health dashboard, Failed requests shows a sharp rise for ${param.incident.service}, but 5xx events over time shows no server errors. Check how each panel counts before using either for an incident decision.",
-      "impact": "People are getting status updates that don't agree. The on-call engineer must say whether ${param.incident.service} is failing, and show why the panels differ.",
+      "headline": "Customers say ${param.incident.service} turns them away, but the dashboard looks normal",
+      "summary": "Customers report that ${param.incident.service} is turning their requests away. On the service health dashboard, Failed requests looks normal. Check what customers get, and what the panel counts, before telling them nothing is wrong.",
+      "impact": "Support is about to tell customers that nothing is wrong. The on-call engineer must say what customers are getting from ${param.incident.service}, and why the dashboard doesn't show it.",
       "signals": [
-        {"label": "Dashboard", "value": "Failed requests is rising, and 5xx events over time shows none"},
-        {"label": "Risk", "value": "The two panels may count different things"},
-        {"label": "Triage request", "value": "Find out how each panel counts, and whether ${param.incident.service} is failing"}
+        {"label": "Support", "value": "Customers say ${param.incident.service} turns their requests away"},
+        {"label": "Dashboard", "value": "Failed requests looks normal"},
+        {"label": "Triage request", "value": "Find the status code customers get, and why Failed requests doesn't count it"}
       ]
     },
     "slow-dependency-trace": {
@@ -358,7 +358,7 @@
       "observed_minutes_ago": [0],
       "channels": ["monitoring", "pager", "incident"],
       "headline": "A ${param.incident.service} customer-failure alert is firing",
-      "summary": "The alert rule “${param.incident.label} customer failures” has fired. It watches the ${param.incident.service} service, which you don't know well.",
+      "summary": "The alert rule “${param.incident.label} customer failures” has fired. It watches the ${param.incident.service} service, which you're not familiar with.",
       "impact": "Customer ${param.incident.object} requests may be failing. Treat it as urgent only if the condition still holds and the events behind the alert back up its reason.",
       "signals": [
         {"label": "Rule", "value": "${param.incident.label} customer failures"},

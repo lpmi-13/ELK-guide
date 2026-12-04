@@ -959,7 +959,7 @@ class IncidentCoachPanel {
     const source = String(text ?? '');
     const live = IncidentCoachPanel.LIVE_AGO.test(source);
     IncidentCoachPanel.LIVE_AGO.lastIndex = 0;
-    element.textContent = live ? IncidentCoachPanel.liveAgo(source, this.liveMoments) : source;
+    IncidentCoachPanel.fillText(element, live ? IncidentCoachPanel.liveAgo(source, this.liveMoments) : source);
     if (!this.liveElements) this.liveElements = new Map();
     if (live) this.liveElements.set(element, source);
     else this.liveElements.delete(element);
@@ -975,8 +975,43 @@ class IncidentCoachPanel {
     for (const [element, source] of this.liveElements || []) {
       if (element.isConnected === false) continue;
       const text = IncidentCoachPanel.liveAgo(source, this.liveMoments);
-      if (element.textContent !== text) element.textContent = text;
+      if (element.textContent !== text) IncidentCoachPanel.fillText(element, text);
     }
+  }
+
+  // A name the copy quotes, such as an alert rule (“Returns customer failures”), a button
+  // (“View surrounding documents”) or a time to type (“Dec 4 18:50 to now”), is what the learner has
+  // to find on the page, so it is set apart from the sentence around it. The quotes stay in the text.
+  static QUOTED_NAME = /“[^“”\n]{1,120}”/g;
+
+  static quotedParts(text = '') {
+    const source = String(text ?? '');
+    const parts = [];
+    let last = 0;
+    for (const match of source.matchAll(IncidentCoachPanel.QUOTED_NAME)) {
+      if (match.index > last) parts.push({text: source.slice(last, match.index), name: false});
+      parts.push({text: match[0], name: true});
+      last = match.index + match[0].length;
+    }
+    if (last < source.length) parts.push({text: source.slice(last), name: false});
+    return parts;
+  }
+
+  static fillText(element, text = '') {
+    if (!element) return;
+    const parts = IncidentCoachPanel.quotedParts(text);
+    if (!parts.some(part => part.name)) {
+      element.textContent = String(text ?? '');
+      return;
+    }
+    const doc = element.ownerDocument || document;
+    element.replaceChildren(...parts.map(part => {
+      if (!part.name) return doc.createTextNode(part.text);
+      const name = doc.createElement('span');
+      name.className = 'ui-name';
+      name.textContent = part.text;
+      return name;
+    }));
   }
 
   // A clock time followed by how long ago it was ("12:18 (13 minutes ago)", "12:18 UTC (just now)").
@@ -1006,7 +1041,7 @@ class IncidentCoachPanel {
   setReasoning(text = '') {
     this.keepPlace = false;
     const why = this.root.querySelector('#phase-why');
-    this.root.querySelector('#phase-why-text').textContent = text;
+    IncidentCoachPanel.fillText(this.root.querySelector('#phase-why-text'), text);
     why.hidden = !text;
     if (text) why.open = this.reasoningOpen ?? true;
   }
@@ -1674,9 +1709,9 @@ class IncidentCoachPanel {
     stage.classList.add('success');
     eyebrow.hidden = false;
     eyebrow.innerHTML = '<span class="stage-tick" aria-hidden="true"></span>New evidence found';
-    this.root.querySelector('#phase-headline').textContent = message || 'That step is complete.';
+    IncidentCoachPanel.fillText(this.root.querySelector('#phase-headline'), message || 'That step is complete.');
     const detail = this.root.querySelector('#phase-detail');
-    detail.textContent = note;
+    IncidentCoachPanel.fillText(detail, note);
     detail.hidden = !note;
     this.setReasoning();
     this.renderChoices([]);
@@ -1771,6 +1806,7 @@ class IncidentCoachPanel {
     #diagnosis button { margin-top:12px;background:#006bb4;color:#fff;border:0; } #status { min-height:18px;color:#147d5c; } #status .status-action { margin-left:6px;padding:2px 8px;font-size:12px; } #status:empty { display:none; }.error { color:#a32b1c!important; }
     #stage.success { border-left-color:#12a56b;background:#ecf8f2;box-shadow:0 6px 22px #12a56b24; } #stage.success .eyebrow { display:flex;align-items:center;gap:8px;color:#0b7a4f; } #stage.success #phase-headline { color:#0c3d2b; }
     #phase-detail { margin:12px 0 0;color:#3a4d5c;font-size:14px;line-height:1.5;white-space:pre-line; }
+    .ui-name { font-family:ui-monospace,'SFMono-Regular','Cascadia Mono','Roboto Mono','DejaVu Sans Mono',Menlo,monospace;font-size:.86em;font-weight:600;letter-spacing:0;color:#0a4772;background:#e1ecf8;border:1px solid #b3cae2;border-radius:5px;padding:0 .3em;-webkit-box-decoration-break:clone;box-decoration-break:clone; }
     .stage-actions { display:flex;flex-wrap:wrap;gap:8px;margin-top:16px; } .stage-actions button { padding:7px 12px;font-weight:600; } .stage-actions button.primary { background:#006bb4;border-color:#006bb4;color:#fff; }
     #stage.checkin { border-left-color:#1a8a86;background:#eef8f7;box-shadow:0 6px 22px #1a8a8624; } #stage.checkin .eyebrow { color:#13706c; } #stage.checkin #phase-headline { color:#0d3533;font-size:18px; } #stage.checkin .stage-actions button.primary { background:#1a8a86;border-color:#1a8a86; }
     #stage.recovery .stage-actions button.primary { background:#c25423;border-color:#c25423; }

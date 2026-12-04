@@ -398,8 +398,9 @@ def guided_practice_complete(session):
     )
 
 
-# APM opens on the last 15 minutes. A run's requests reach about 10 minutes back, so APM's charts over
-# time (latency, failed transaction rate) fill most of their width, in finer buckets than an hour's.
+# APM opens on the last 15 minutes. A run's incident reaches 20 minutes back (the controller's
+# APM_SIGNAL_WINDOW_SECONDS), so APM's charts over time (latency, failed transaction rate) are the incident
+# across their whole width, in finer buckets than an hour's. Before it, its transaction group ran normally.
 # scenario-controller/controller.py's starting_url uses the same window.
 APM_WINDOW = "now-15m"
 
